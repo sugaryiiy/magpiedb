@@ -41,13 +41,21 @@ export interface SelectionSummaryOptions {
   numericValue?: (value: GridCellValue) => number | undefined;
 }
 
-function parseClipboardCsv(text: string): string[][] | null {
-  if (!text.includes(",")) return null;
+export type DataGridPasteFormat = "auto" | "csv" | "tsv" | "text";
 
+export class DataGridPasteParseError extends Error {
+  constructor(readonly format: "csv" | "tsv") {
+    super(`Invalid ${format.toUpperCase()} clipboard data`);
+    this.name = "DataGridPasteParseError";
+  }
+}
+
+function parseDelimitedClipboard(text: string, delimiter: "," | "\t", rejectUnquotedTabs = false): { rows: string[][]; hasQuotedField: boolean; hasEscapedQuote: boolean } | null {
   const rows: string[][] = [];
   let row: string[] = [];
   let start = text.startsWith("\uFEFF") ? 1 : 0;
   let hasQuotedField = false;
+  let hasEscapedQuote = false;
   while (start <= text.length) {
     let end = start;
     let value: string;
@@ -55,17 +63,17 @@ function parseClipboardCsv(text: string): string[][] | null {
       hasQuotedField = true;
       end = text.indexOf('"', start + 1);
       while (end !== -1 && text[end + 1] === '"') {
+        hasEscapedQuote = true;
         end = text.indexOf('"', end + 2);
       }
       if (end === -1) return null;
       value = text.slice(start + 1, end).replaceAll('""', '"');
       end++;
       const separator = text[end];
-      if (separator !== undefined && separator !== "," && separator !== "\r" && separator !== "\n") return null;
+      if (separator !== undefined && separator !== delimiter && separator !== "\r" && separator !== "\n") return null;
     } else {
-      while (end < text.length && text[end] !== "," && text[end] !== "\r" && text[end] !== "\n") {
-        // A tab outside a quoted CSV cell belongs to the ordinary grid paste path.
-        if (text[end] === "\t" || text[end] === '"') return null;
+      while (end < text.length && text[end] !== delimiter && text[end] !== "\r" && text[end] !== "\n") {
+        if ((rejectUnquotedTabs && text[end] === "\t") || (delimiter === "," && text[end] === '"')) return null;
         end++;
       }
       value = text.slice(start, end);
@@ -73,22 +81,43 @@ function parseClipboardCsv(text: string): string[][] | null {
 
     row.push(value);
     start = end + 1;
-    if (text[end] === ",") continue;
+    if (text[end] === delimiter) continue;
     rows.push(row);
     row = [];
     if (text[end] === "\r" && text[start] === "\n") start++;
     if (start >= text.length) break;
   }
 
-  // A single unquoted line with commas could just be one cell. A rectangular
-  // set of records or a correctly quoted row provides stronger CSV evidence.
-  const records = rows.filter((row) => row.length > 1 || row[0] !== "");
-  const columnCount = records[0]?.length ?? 0;
-  if (columnCount < 2 || (!hasQuotedField && records.length < 2) || records.some((row) => row.length !== columnCount)) return null;
-  return rows;
+  return { rows, hasQuotedField, hasEscapedQuote };
 }
 
-export function parseClipboardTable(text: string): string[][] {
+function parseClipboardCsv(text: string): string[][] | null {
+  if (!text.includes(",")) return null;
+  const parsed = parseDelimitedClipboard(text, ",", true);
+  if (!parsed) return null;
+
+  // A single unquoted line with commas could just be one cell. A rectangular
+  // set of records or a correctly quoted row provides stronger CSV evidence.
+  const records = parsed.rows.filter((row) => row.length > 1 || row[0] !== "");
+  const columnCount = records[0]?.length ?? 0;
+  if (columnCount < 2 || (!parsed.hasQuotedField && records.length < 2) || records.some((row) => row.length !== columnCount)) return null;
+  return parsed.rows;
+}
+
+export function parseClipboardTable(text: string, format: DataGridPasteFormat = "auto"): string[][] {
+  if (format === "text") return [[text]];
+  if (format === "csv" || format === "tsv") {
+    const parsed = parseDelimitedClipboard(text, format === "csv" ? "," : "\t");
+    if (!parsed) throw new DataGridPasteParseError(format);
+    return parsed.rows;
+  }
+
+  // Excel quotes TSV fields with embedded tabs, line breaks, or escaped quotes.
+  // Keep ambiguous literal quotes intact when Auto sees none of those signals.
+  if (text.includes('"')) {
+    const tsv = parseDelimitedClipboard(text, "\t");
+    if (tsv?.hasQuotedField && (tsv.hasEscapedQuote || tsv.rows.some((row) => row.some((value) => /[\t\r\n]/.test(value))))) return tsv.rows;
+  }
   const csvRows = parseClipboardCsv(text);
   if (csvRows) return csvRows;
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n$/, "");

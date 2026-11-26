@@ -32,13 +32,13 @@ interface ExtractorRowItem {
   isDraft?: boolean;
 }
 
+type JsonCellMode = "json" | "sql" | undefined;
+
 interface ExtractorRequestSource {
   rowIds: number[];
   sourceColumnIndexes: number[];
   columnTypes: Array<string | undefined>;
-  normalizeValues: boolean;
-  keepUnsafeJsonText: boolean;
-  presentBinaryText: boolean;
+  jsonCellMode: JsonCellMode;
   rawRows: unknown[][];
 }
 
@@ -85,13 +85,16 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
   const hasUnsupportedDiscreteSelection = computed(() => options.hasCellSelection.value && options.selectedCellMatrix.value === null);
   const requestSources = new WeakMap<DataGridExtractRequest, ExtractorRequestSource>();
 
-  function normalizeCellValue(value: unknown, columnType: string | undefined, keepUnsafeJsonText: boolean): unknown {
-    if (typeof value !== "string" || columnType?.trim().toLowerCase() !== "json") return value;
+  function normalizeCellValue(value: unknown, columnType: string | undefined, mode: JsonCellMode): unknown {
+    if (!mode || typeof value !== "string") return value;
+    const type = columnType?.trim().toLowerCase();
+    if (type !== "json" && (mode !== "json" || type !== "jsonb")) return value;
     try {
+      const lossless = parseJsonPreservingLargeNumbers(value);
+      if (mode === "json") return lossless;
       const parsed = JSON.parse(value);
       // SQL literals must keep numbers JavaScript would round (e.g. 64-bit ids above 2^53), so send the original text.
-      if (keepUnsafeJsonText && stringifyJsonPreservingLargeNumbers(parseJsonPreservingLargeNumbers(value)) !== JSON.stringify(parsed)) return value;
-      return parsed;
+      return stringifyJsonPreservingLargeNumbers(lossless) === JSON.stringify(parsed) ? parsed : value;
     } catch {
       return value;
     }
@@ -99,12 +102,12 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
 
   // 除 SQL 外的剪贴板展示格式都可把文本型 MySQL VARBINARY 从 `0x<hex>` 还原为原始字符串。
   // SQL 必须继续持有 hex 才能保证 round-trip；rawRows 则始终保存原值，供 DBX 内部网格回粘使用。
-  function extractorCellValue(value: unknown, columnType: string | undefined, normalizeValues: boolean, keepUnsafeJsonText: boolean, presentBinaryText: boolean, columnIndex: number): unknown {
-    if (presentBinaryText) {
+  function extractorCellValue(value: unknown, columnType: string | undefined, mode: JsonCellMode, columnIndex: number): unknown {
+    if (mode !== "sql") {
       const text = binaryCellClipboardText(value, columnType, options.databaseType.value);
       if (text !== null) return text;
     }
-    const normalized = normalizeValues ? normalizeCellValue(value, columnType, keepUnsafeJsonText) : value;
+    const normalized = normalizeCellValue(value, columnType, mode);
     const externalValue = options.externalCellValue?.(normalized, columnIndex);
     return externalValue === undefined ? normalized : externalValue;
   }
@@ -225,11 +228,9 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
     const descriptor = DATA_GRID_COPY_EXTRACTOR_DESCRIPTORS[extractor];
     const selectedColumnIndexes = selectedSourceIndexes.map((sourceIndex) => compactIndexBySource.get(sourceIndex)).filter((index): index is number => index !== undefined);
     const columnTypes = requiredSourceIndexes.map((sourceIndex) => columnTypesBySource.get(sourceIndex));
-    const normalizeValues = descriptor.category === "json" || descriptor.category === "sql";
-    const keepUnsafeJsonText = descriptor.category === "sql";
-    const presentBinaryText = descriptor.category !== "sql";
+    const jsonCellMode = descriptor.category === "json" || descriptor.category === "sql" ? descriptor.category : undefined;
     const rawRows = sourceRows.map((row) => requiredSourceIndexes.map((sourceIndex) => row[sourceIndex]));
-    const rows = rawRows.map((row) => row.map((value, index) => extractorCellValue(value, columnTypes[index], normalizeValues, keepUnsafeJsonText, presentBinaryText, index)));
+    const rows = rawRows.map((row) => row.map((value, index) => extractorCellValue(value, columnTypes[index], jsonCellMode, index)));
     const tableMeta =
       descriptor.category === "sql"
         ? tableMetaWithoutOptionalDatabaseQualifier(
@@ -257,9 +258,7 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
       rowIds: sourceRowIds,
       sourceColumnIndexes: requiredSourceIndexes,
       columnTypes,
-      normalizeValues,
-      keepUnsafeJsonText,
-      presentBinaryText,
+      jsonCellMode,
       rawRows,
     });
     return request;
@@ -293,7 +292,7 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
         return sourceIndex !== undefined && values.has(sourceIndex) ? values.get(sourceIndex) : value;
       });
     });
-    const rows = rawRows.map((row) => row.map((value, index) => extractorCellValue(value, limitedSource.columnTypes[index], limitedSource.normalizeValues, limitedSource.keepUnsafeJsonText, limitedSource.presentBinaryText, index)));
+    const rows = rawRows.map((row) => row.map((value, index) => extractorCellValue(value, limitedSource.columnTypes[index], limitedSource.jsonCellMode, index)));
     const resolvedRequest = { ...request, rows };
     requestSources.set(resolvedRequest, { ...limitedSource, rawRows });
     return resolvedRequest;
@@ -424,9 +423,10 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
       const { request, result } = extraction;
       // Derive the grid paste-back payload from the effective request schema so
       // hidden support columns, row headers, NULLs, tabs, and newlines keep the
-      // same shape and values as the rendered raw text or TSV.
+      // same shape and values as the rendered raw text, TSV, or CSV.
       const copiedExtractor = request.extractor;
-      const isGridTabularCopy = copiedExtractor === "raw" || copiedExtractor === "tsv" || copiedExtractor === "tsv-with-headers";
+      const includeColumnHeader = copiedExtractor === "tsv-with-headers" || copiedExtractor === "csv-with-headers";
+      const isGridTabularCopy = copiedExtractor === "raw" || copiedExtractor === "tsv" || copiedExtractor === "csv" || includeColumnHeader;
       const gridCopy = isGridTabularCopy
         ? (() => {
             const includeRowHeader = copiedExtractor !== "raw" && request.options.dsv.includeRowHeader;
@@ -436,7 +436,7 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
               return includeRowHeader ? [rowIndex + 1, ...selectedRow] : selectedRow;
             });
             const selectedHeaders = request.selectedColumnIndexes.map((index) => request.columns[index]?.displayName ?? "");
-            const header = copiedExtractor === "tsv-with-headers" ? (includeRowHeader ? ["#", ...selectedHeaders] : selectedHeaders) : undefined;
+            const header = includeColumnHeader ? (includeRowHeader ? ["#", ...selectedHeaders] : selectedHeaders) : undefined;
             return { rows, header };
           })()
         : undefined;

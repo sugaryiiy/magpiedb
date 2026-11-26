@@ -7,7 +7,15 @@ import i18n from "@/i18n";
 import type { QueryResult } from "@/types/database";
 import type { CustomSaveHandler } from "@/composables/useDataGridEditor";
 import { buildMongoUpdateDocument } from "@/lib/mongo/mongoDocumentValues";
+import { clearDataGridClipboardCopy, rememberDataGridClipboardCopy } from "@/lib/dataGrid/dataGridClipboard";
 import { TooltipProvider } from "@/components/ui/tooltip";
+
+const readTextFromClipboard = vi.hoisted(() => vi.fn<() => Promise<string>>());
+
+vi.mock("@/lib/common/clipboard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/common/clipboard")>()),
+  readTextFromClipboard,
+}));
 
 // DataGrid.vue imports RecycleScroller directly (no global registration),
 // so the module itself must be stubbed for deterministic row rendering.
@@ -88,6 +96,7 @@ interface MountGridOptions {
   readonlyColumnIndexes?: number[];
   databaseType?: "dameng" | "mongodb";
   customSaveHandler?: CustomSaveHandler;
+  pageLimit?: number;
 }
 
 function mountGrid(options: MountGridOptions = {}) {
@@ -112,6 +121,7 @@ function mountGrid(options: MountGridOptions = {}) {
                 databaseType: options.databaseType ?? "dameng",
                 context: "table-data",
                 editable: true,
+                pageLimit: options.pageLimit,
                 customSaveHandler: options.customSaveHandler,
                 readonlyColumnIndexes: options.readonlyColumnIndexes,
                 tableMeta: {
@@ -183,10 +193,33 @@ async function selectColumnHeader(host: HTMLElement, actualColumnIndex: number) 
   await settle();
 }
 
-async function paste(host: HTMLElement, text: string) {
+async function paste(host: HTMLElement, text: string, trigger: "native" | "shortcut" = "native") {
+  if (trigger === "shortcut") {
+    readTextFromClipboard.mockResolvedValueOnce(text);
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "v" }));
+    await settle();
+    return;
+  }
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
   gridRoot(host).dispatchEvent(event);
+  await settle();
+}
+
+function pastePreview(): HTMLElement {
+  const dialog = document.querySelector<HTMLElement>('[data-grid-paste-preview][data-state="open"]');
+  if (!dialog) throw new Error("Paste preview not found");
+  return dialog;
+}
+
+function pastePreviewImpact(): number[] {
+  return [...pastePreview().querySelectorAll("dl dd")].map((description) => Number(description.textContent));
+}
+
+async function applyPastePreview() {
+  const apply = pastePreview().querySelector<HTMLButtonElement>("[data-grid-paste-preview-apply]");
+  if (!apply || apply.disabled) throw new Error("Paste preview cannot be applied");
+  apply.click();
   await settle();
 }
 
@@ -207,6 +240,8 @@ function visibleCellTexts(row: HTMLElement): Array<string | undefined> {
 }
 
 afterEach(() => {
+  readTextFromClipboard.mockReset();
+  clearDataGridClipboardCopy();
   for (const { app, host } of mountedApps.splice(0)) {
     app.unmount();
     host.remove();
@@ -361,6 +396,7 @@ describe("DataGrid multi-row clipboard paste", () => {
     [row] = pendingRows(host);
     await selectCell(visibleCells(row!)[2]!);
     await paste(host, "first\nsecond");
+    await applyPastePreview();
 
     const rows = pendingRows(host);
     expect(rows).toHaveLength(1);
@@ -379,6 +415,7 @@ describe("DataGrid multi-row clipboard paste", () => {
     await selectCell(visibleCells(rows[0]!)[2]!);
     await selectCell(visibleCells(rows[4]!)[2]!, { shiftKey: true });
     await paste(host, "1\n2\n3\n4\n5\n6\n7\n8\n9\n10");
+    await applyPastePreview();
 
     rows = pendingRows(host);
     expect(rows).toHaveLength(5);
@@ -386,18 +423,27 @@ describe("DataGrid multi-row clipboard paste", () => {
   });
 
   it.each([
-    { format: "TSV", text: "first\tone\nsecond\ttwo\nthird\tthree\nfourth\tfour", firstValue: "first" },
-    { format: "CSV", text: '"first, field",one\r\nsecond,two\r\nthird,three\r\nfourth,four', firstValue: "first, field" },
-  ])("stages updates and appends overflow when pasting $format from an existing cell", async ({ text, firstValue }) => {
+    { format: "TSV", trigger: "native" as const, text: "first\tone\nsecond\ttwo\nthird\tthree\nfourth\tfour", firstValue: "first" },
+    { format: "CSV", trigger: "shortcut" as const, text: '"first, field",one\r\nsecond,two\r\nthird,three\r\nfourth,four', firstValue: "first, field" },
+  ])("previews updates and overflow before applying $format from an existing cell", async ({ text, firstValue, trigger }) => {
     const result = defaultResult();
     result.rows.push([2, null, "second seed", "second note"]);
+    result.has_more = trigger === "native";
     const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
-    const { host } = mountGrid({ result, hideNullColumns: true, customSaveHandler: { save, supportsInsert: true } });
+    const { host } = mountGrid({ result, hideNullColumns: true, customSaveHandler: { save, supportsInsert: true }, pageLimit: 2 });
     await settle();
 
     const [row] = displayRows(host);
     await selectCell(visibleCells(row!)[1]!);
-    await paste(host, text);
+    await paste(host, text, trigger);
+
+    expect(pastePreviewImpact()).toEqual([2, 2, 0]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["1", "seed-2", "seed-3"],
+      ["2", "second seed", "second note"],
+    ]);
+    expect(save).not.toHaveBeenCalled();
+    await applyPastePreview();
 
     expect(displayRows(host).map(visibleCellTexts)).toEqual([
       ["1", firstValue, "one"],
@@ -418,6 +464,101 @@ describe("DataGrid multi-row clipboard paste", () => {
     expect(changes.newRows).toEqual([
       [null, null, "third", "three"],
       [null, null, "fourth", "four"],
+    ]);
+  });
+
+  it("discards the entire paste when the preview is cancelled", async () => {
+    const { host } = mountGrid();
+    await settle();
+    await selectCell(visibleCells(displayRows(host)[0]!)[2]!);
+    await paste(host, "updated\nappended");
+    expect(pastePreviewImpact()).toEqual([1, 1, 0]);
+
+    const cancel = [...pastePreview().querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === i18n.global.t("common.cancel"));
+    if (!cancel) throw new Error("Paste preview cancel button not found");
+    cancel.click();
+    await settle();
+
+    expect(document.querySelector('[data-grid-paste-preview][data-state="open"]')).toBeNull();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "seed-2", "seed-3"]]);
+  });
+
+  it("blocks a confirmed paste after the grid selection changes", async () => {
+    const { host } = mountGrid();
+    await settle();
+    const [row] = displayRows(host);
+    await selectCell(visibleCells(row!)[2]!);
+    await paste(host, "updated\nappended");
+    expect(pastePreviewImpact()).toEqual([1, 1, 0]);
+
+    await selectCell(visibleCells(row!)[3]!);
+    expect(pastePreview().querySelector('[role="alert"]')?.textContent).toContain(i18n.global.t("grid.pastePreview.selectionChanged"));
+    expect(pastePreview().querySelector<HTMLButtonElement>("[data-grid-paste-preview-apply]")?.disabled).toBe(true);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "seed-2", "seed-3"]]);
+  });
+
+  it("opens Paste Special on a single ordinary value and waits for confirmation", async () => {
+    const { host } = mountGrid();
+    await settle();
+    const [row] = displayRows(host);
+    visibleCells(row!)[2]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+    await settle();
+    const action = [...document.querySelectorAll<HTMLButtonElement>("[data-dbx-context-menu] button")].find((button) => button.textContent?.trim() === i18n.global.t("grid.pasteSpecial"));
+    expect(action).toBeDefined();
+    readTextFromClipboard.mockResolvedValueOnce("Ada, Grace");
+    action!.click();
+    await settle();
+
+    expect(pastePreviewImpact()).toEqual([1, 0, 0]);
+    expect(visibleCellTexts(displayRows(host)[0]!)[2]).toBe("seed-2");
+    await applyPastePreview();
+    expect(visibleCellTexts(displayRows(host)[0]!)[2]).toBe("Ada, Grace");
+  });
+
+  it("keeps empty strings, NULL and precision-sensitive text from an internal clipboard copy", async () => {
+    const result = defaultResult();
+    result.rows[0]![2] = null;
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ result, customSaveHandler: { save, supportsInsert: true } });
+    await settle();
+    await selectCell(visibleCells(displayRows(host)[0]!)[2]!);
+    const text = '"",\n9007199254740993,"first\nsecond"';
+    rememberDataGridClipboardCopy(text, [
+      ["", null],
+      ["9007199254740993", "first\nsecond"],
+    ]);
+    await paste(host, text);
+    await applyPastePreview();
+
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "s" }));
+    await settle();
+    const changes = save.mock.calls[0]?.[0];
+    expect(changes?.dirtyRows.get(0)?.get(2)).toBe("");
+    expect(changes?.dirtyRows.get(0)?.get(3)).toBeNull();
+    expect(changes?.newRows).toEqual([[null, null, "9007199254740993", "first\nsecond"]]);
+  });
+
+  it("maps shuffled headers and previews hidden and read-only columns as skipped", async () => {
+    const { host } = mountGrid({ hideNullColumns: true, readonlyColumnIndexes: [2] });
+    await settle();
+    await selectCell(visibleCells(displayRows(host)[0]!)[0]!);
+    await paste(host, "c3,c2,hidden,c0\nupdated,readonly,hidden,10\nappended,readonly,hidden,11");
+
+    const headerToggle = pastePreview().querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!headerToggle) throw new Error("Paste preview header checkbox not found");
+    headerToggle.click();
+    await settle();
+
+    expect(pastePreviewImpact()).toEqual([1, 1, 4]);
+    const mapping = [...pastePreview().querySelectorAll('thead tr:nth-child(2) th[scope="col"]')].map((cell) => cell.textContent?.trim());
+    const skipped = i18n.global.t("grid.pastePreview.skippedColumn");
+    expect(mapping).toEqual(["c3", skipped, skipped, "c0"]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "seed-2", "seed-3"]]);
+
+    await applyPastePreview();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["10", "seed-2", "updated"],
+      ["11", "NULL", "appended"],
     ]);
   });
 
@@ -446,6 +587,9 @@ describe("DataGrid multi-row clipboard paste", () => {
     expect(draft?.classList.contains("data-grid-row--draft")).toBe(true);
     await selectRowNumber(row!);
     await paste(host, "11\ta\tb\n22\tc\td");
+    expect(pastePreviewImpact()).toEqual([1, 1, 0]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual(originalValues);
+    await applyPastePreview();
 
     expect(displayRows(host).map(visibleCellTexts)).toEqual([
       ["11", "a", "b"],
@@ -465,6 +609,9 @@ describe("DataGrid multi-row clipboard paste", () => {
     const [row] = displayRows(host);
     await selectCell(visibleCells(row!)[2]!);
     await paste(host, "first\tone\nsecond\ttwo");
+    expect(pastePreviewImpact()).toEqual([1, 0, 2]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "seed-2", "seed-3"]]);
+    await applyPastePreview();
 
     expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "first", "one"]]);
     expect(save).not.toHaveBeenCalled();
@@ -480,6 +627,7 @@ describe("DataGrid multi-row clipboard paste", () => {
     await selectCell(cells[1]!);
     await selectCell(cells[2]!, { shiftKey: true });
     await paste(host, "a\tb\nc\td");
+    await applyPastePreview();
 
     const rows = pendingRows(host);
     expect(rows).toHaveLength(1);
@@ -493,6 +641,7 @@ describe("DataGrid multi-row clipboard paste", () => {
 
     await selectColumnHeader(host, 2);
     await paste(host, "first\nsecond\nthird");
+    await applyPastePreview();
 
     const rows = pendingRows(host);
     expect(rows).toHaveLength(1);

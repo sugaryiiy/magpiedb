@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { copyToClipboard } from "@/lib/common/clipboard";
-import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste, rememberDataGridClipboardCopy } from "@/lib/dataGrid/dataGridClipboard";
+import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, DataGridPasteParseError, parseDataGridClipboard, planDataGridPaste, rememberDataGridClipboardCopy } from "@/lib/dataGrid/dataGridClipboard";
 
 afterEach(() => clearDataGridClipboardCopy());
 
@@ -121,13 +121,54 @@ describe("parseDataGridClipboard", () => {
   it("retains ordinary tab-separated and single-column clipboard shapes", () => {
     expect(parseDataGridClipboard("with,comma\t\r\nsingle\r\nthird\tlast\r\n")).toEqual([["with,comma", ""], ["single"], ["third", "last"]]);
     expect(parseDataGridClipboard("first\rsecond\r\nthird\n")).toEqual([["first"], ["second"], ["third"]]);
+    expect(parseDataGridClipboard('1\t"literal"\n2\t{"nested":"quote"}')).toEqual([
+      ["1", '"literal"'],
+      ["2", '{"nested":"quote"}'],
+    ]);
     expect(parseDataGridClipboard("")).toEqual([[""]]);
+  });
+
+  it("recognizes quoted Excel TSV without splitting embedded tabs or line endings", () => {
+    const text = '1\t"left\tright"\t"first\r\nsecond ""line"""\r\n2\tplain,comma\t';
+    const rows = [
+      ["1", "left\tright", 'first\r\nsecond "line"'],
+      ["2", "plain,comma", ""],
+    ];
+
+    expect(parseDataGridClipboard(text)).toEqual(rows);
+    expect(parseDataGridClipboard(text, "tsv")).toEqual(rows);
+    expect(parseDataGridClipboard('"first\nsecond"')).toEqual([["first\nsecond"]]);
+    expect(parseDataGridClipboard('1\t"said ""yes"""')).toEqual([["1", 'said "yes"']]);
   });
 
   it("keeps ambiguous or malformed comma text on the ordinary clipboard path", () => {
     expect(parseDataGridClipboard("Hello, world")).toEqual([["Hello, world"]]);
     expect(parseDataGridClipboard("one,two\nthree\nfour,five")).toEqual([["one,two"], ["three"], ["four,five"]]);
     expect(parseDataGridClipboard('one,two\n"unclosed,three')).toEqual([["one,two"], ['"unclosed,three']]);
+  });
+
+  it("parses explicit CSV rows without guessing their number of columns", () => {
+    expect(parseDataGridClipboard("Hello, world", "csv")).toEqual([["Hello", " world"]]);
+    expect(parseDataGridClipboard('\uFEFFone,"two,three"\r\nfour\r\n', "csv")).toEqual([["one", "two,three"], ["four"]]);
+  });
+
+  it("uses the selected delimiter and preserves quotes inside unquoted TSV cells", () => {
+    expect(parseDataGridClipboard('one,"two,three"\t"four"\r\n', "tsv")).toEqual([['one,"two,three"', "four"]]);
+    expect(parseDataGridClipboard("one\ttwo,three", "csv")).toEqual([["one\ttwo", "three"]]);
+  });
+
+  it.each([
+    ["csv", 'a,"unterminated'],
+    ["csv", 'a,"value" trailing'],
+    ["tsv", 'a\t"unterminated'],
+    ["tsv", 'a\t"value" trailing'],
+  ] as const)("reports malformed quoted %s without guessing another format", (format, text) => {
+    expect(() => parseDataGridClipboard(text, format)).toThrow(new DataGridPasteParseError(format));
+  });
+
+  it("preserves all separators as one cell in text mode", () => {
+    const text = '\uFEFFone,"two"\tthree\r\nfour\r\n';
+    expect(parseDataGridClipboard(text, "text")).toEqual([[text]]);
   });
 
   it("preserves the typed internal matrix when clipboard text resembles CSV", () => {
@@ -140,6 +181,10 @@ describe("parseDataGridClipboard", () => {
     expect(parseDataGridClipboard(text)).toEqual([
       ["first,value", null],
       ["second,value", ""],
+    ]);
+    expect(parseDataGridClipboard(text, "csv")).toEqual([
+      ["first", "value"],
+      ["second", "value"],
     ]);
   });
 

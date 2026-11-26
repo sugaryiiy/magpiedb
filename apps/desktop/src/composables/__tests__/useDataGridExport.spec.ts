@@ -12,6 +12,7 @@ import { extractDataGridSelection, exportQueryResultCsv, exportQueryResultJson }
 import { BackendErrorException, LEGACY_BACKEND_ERROR_CODE } from "@/lib/backend/errorUtils";
 import { DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS } from "@/lib/dataGrid/dataGridCopyExtractor";
 import { clearDataGridClipboardCopy, parseDataGridClipboard } from "@/lib/dataGrid/dataGridClipboard";
+import { localGridCopy } from "@/lib/dataGrid/localGridCopy";
 import { MONGO_DOCUMENT_GRID_NULL, mongoDocumentGridExternalValue } from "@/lib/mongo/mongoDocumentValues";
 import { saveTextFile } from "@/lib/export/saveTextFile";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -761,6 +762,28 @@ describe("useDataGridExport prepared row statements", () => {
     ]);
   });
 
+  it.each(["csv", "csv-with-headers"] as const)("keeps typed paste-back data for %s with custom separators and row headers", async (extractor) => {
+    const rows = [
+      [null, "Ada, Grace"],
+      ["\\N", "first\nsecond"],
+    ];
+    const columns = ["name", "note"];
+    const matrix: CellSelectionMatrix = { rowIndexes: [0, 1], columnIndexes: [0, 1], columns, rows };
+    const extractorOptions = {
+      ...DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS,
+      dsv: { ...DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS.dsv, rowSeparator: "|", quote: "'", nullText: "\\N", includeRowHeader: true, includeColumnHeader: true },
+    };
+    const state = createExportState(editableTable, columns, matrix, undefined, undefined, rows, [], extractorOptions);
+    vi.mocked(extractDataGridSelection).mockImplementationOnce(async (request) => localGridCopy(request)!);
+
+    await expect(state.copyWithExtractor(extractor)).resolves.toBe(true);
+
+    const hasColumnHeader = extractor === "csv-with-headers";
+    const text = `${hasColumnHeader ? "#,name,note|" : ""}1,\\N,'Ada, Grace'|2,'\\N','first\nsecond'`;
+    expect(copyToClipboard).toHaveBeenCalledWith(text);
+    expect(parseDataGridClipboard(text)).toEqual([...(hasColumnHeader ? [["#", "name", "note"]] : []), ["1", null, "Ada, Grace"], ["2", "\\N", "first\nsecond"]]);
+  });
+
   it("copies a selected row as whole-row TSV across all visible columns on smart copy", async () => {
     // Row selection only (no cell matrix): the Cmd+C smart path must copy the
     // full row (#10573), not just a single cell.
@@ -1423,6 +1446,30 @@ describe("useDataGridExport prepared row statements", () => {
 
     expect(extractDataGridSelection).toHaveBeenNthCalledWith(1, expect.objectContaining({ rows: [[7, { name: "Ada", tags: ["admin"] }]] }));
     expect(extractDataGridSelection).toHaveBeenNthCalledWith(2, expect.objectContaining({ rows: [[7, { name: "Ada", tags: ["admin"] }]] }));
+  });
+
+  it.each(["json", "json-lines"] as const)("copies %s without rounding numbers in JSON and JSONB cells", async (extractor) => {
+    const tableMeta: DataGridTableMeta = {
+      tableName: "events",
+      primaryKeys: [],
+      columns: [
+        { name: "payload", data_type: "json", is_nullable: true },
+        { name: "meta", data_type: "JSONB", is_nullable: true },
+      ],
+    };
+    const payload = '{"id":9007199254740993}';
+    const meta = '{"amount":9007199254740993.125}';
+    const columns = ["payload", "meta"];
+    const rowData = [payload, meta];
+    const matrix: CellSelectionMatrix = { rowIndexes: [0], columnIndexes: [0, 1], columns, rows: [rowData] };
+    const extractorOptions = { ...DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS, json: { ...DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS.json, pretty: false } };
+    const state = createExportState(tableMeta, columns, matrix, rowData, undefined, undefined, [], extractorOptions);
+    vi.mocked(extractDataGridSelection).mockImplementationOnce(async (request) => localGridCopy(request)!);
+
+    await expect(state.copyWithExtractor(extractor)).resolves.toBe(true);
+
+    const record = `{"payload":${payload},"meta":${meta}}`;
+    expect(copyToClipboard).toHaveBeenCalledWith(extractor === "json" ? `[${record}]` : record);
   });
 
   it("keeps JSON cell text in SQL requests when parsing would round large numbers", async () => {

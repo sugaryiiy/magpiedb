@@ -1,6 +1,8 @@
 import { eventTargetUsesNativeClipboard, getClipboardWriteRevision } from "@/lib/common/clipboard";
 import { displayCellValue, type CellValue } from "@/lib/dataGrid/cellValue";
-import { parseClipboardTable } from "@/lib/dataGrid/gridSelection";
+import { parseClipboardTable, type DataGridPasteFormat } from "@/lib/dataGrid/gridSelection";
+
+export { DataGridPasteParseError, type DataGridPasteFormat } from "@/lib/dataGrid/gridSelection";
 
 export type DataGridPasteIntent = "native" | "block" | "paste";
 export type DataGridSelectAllIntent = "native" | "block" | "select";
@@ -54,11 +56,15 @@ export function rememberDataGridClipboardCopy(text: string, rows: readonly (read
   internalClipboardCopy = { text, rows: [...headerRows, ...copiedRows], writeRevision: getClipboardWriteRevision() };
 }
 
-export function parseDataGridClipboard(text: string): Array<Array<string | null>> {
-  if (internalClipboardCopy?.text === text && internalClipboardCopy.writeRevision === getClipboardWriteRevision()) {
+export function parseDataGridClipboard(text: string, format: DataGridPasteFormat = "auto"): Array<Array<string | null>> {
+  if (format === "auto" && internalClipboardCopy && isInternalDataGridClipboardCopy(text)) {
     return internalClipboardCopy.rows.map((row) => [...row]);
   }
-  return parseClipboardTable(text);
+  return parseClipboardTable(text, format);
+}
+
+export function isInternalDataGridClipboardCopy(text: string): boolean {
+  return internalClipboardCopy?.text === text && internalClipboardCopy.writeRevision === getClipboardWriteRevision();
 }
 
 export function planDataGridPaste(rows: readonly (readonly (string | null)[])[], maxRows: number, maxColumns: number): DataGridPasteCell[] {

@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Code2,
   Copy,
+  ClipboardPaste,
   Loader2,
   X,
   Undo2,
@@ -68,6 +69,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import QueryLoadingState from "@/components/common/QueryLoadingState.vue";
 import DataGridBusyOverlay from "@/components/grid/DataGridBusyOverlay.vue";
+import DataGridPastePreviewDialog from "@/components/grid/DataGridPastePreviewDialog.vue";
 import ProductionWatermark from "@/components/common/ProductionWatermark.vue";
 import CustomContextMenu, { type ContextMenuItem } from "@/components/ui/CustomContextMenu.vue";
 import LightDropdownMenu from "@/components/ui/LightDropdownMenu.vue";
@@ -324,7 +326,7 @@ import { useNavigationTargets } from "@/composables/useNavigationTargets";
 import { useDataGridExport, type MongoCopyUpdateTarget } from "@/composables/useDataGridExport";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
 import { eventTargetAllowsNativeClipboard, eventTargetUsesNativeClipboard, hasNativeClipboardSelection, isPlainClipboardShortcut, readTextFromClipboard } from "@/lib/common/clipboard";
-import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste } from "@/lib/dataGrid/dataGridClipboard";
+import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, DataGridPasteParseError, isInternalDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste, type DataGridPasteFormat } from "@/lib/dataGrid/dataGridClipboard";
 import { parseInsertStatementPaste } from "@/lib/dataGrid/dataGridInsertPaste";
 import { beginDataGridNativeSelectionBlock, finishDataGridNativeSelectionBlock } from "@/lib/dataGrid/dataGridNativeSelection";
 import { DATA_GRID_COPY_EXTRACTOR_DESCRIPTORS, DATA_GRID_COPY_EXTRACTOR_IDS, DATA_GRID_DEFAULT_COPY_PREFERENCES, extractorUnavailableForDatabase, type DataGridCopyExtractorId, type DataGridCopyPreference } from "@/lib/dataGrid/dataGridCopyExtractor";
@@ -4264,6 +4266,8 @@ const {
   onEditKeydown,
   addRows: addEditorRows,
   appendPastedRows,
+  preparePastedRows,
+  stagePreparedPastedRows,
   cloneRow: cloneEditorRow,
   showDeleteRowConfirm,
   requestDeleteRow,
@@ -8733,22 +8737,19 @@ function onGridCopy(event: ClipboardEvent) {
   copyGridSelection(event);
 }
 
-async function pasteClipboardIntoSelection() {
+async function pasteClipboardIntoSelection(forcePreview = false) {
   if (!props.editable) return;
-  const operation = dataGridResultLifecycle.beginOperation();
+  const context = captureGridPasteContext();
   const text = await readTextFromClipboard();
-  if (!dataGridResultLifecycle.isCurrent(operation)) return;
-  pasteTextIntoGrid(text);
+  if (!isGridPasteContextCurrent(context)) return;
+  pasteTextIntoGrid(text, forcePreview);
 }
 
 function batchAppendPasteTargetRowId(): number | null {
   const rowId = batchAppendPasteRowId.value;
   if (rowId === null) return null;
   const item = getRowItem(rowId);
-  if ((!item?.isNew && !item?.isDraft) || item.isDeleted || selectedRowIds.value.size !== 1 || !selectedRowIds.value.has(rowId)) {
-    batchAppendPasteRowId.value = null;
-    return null;
-  }
+  if ((!item?.isNew && !item?.isDraft) || item.isDeleted || selectedRowIds.value.size !== 1 || !selectedRowIds.value.has(rowId)) return null;
   return rowId;
 }
 
@@ -8795,12 +8796,17 @@ function appendParsedRowsToBlankTarget(targetRowId: number, rows: readonly (read
   return true;
 }
 
-function pasteTextIntoGrid(text: string): boolean {
+function pasteTextIntoGrid(text: string, forcePreview = false): boolean {
+  if (forcePreview) {
+    openGridPastePreview(text);
+    return false;
+  }
   // SQL INSERT statements are only meaningful as new rows, so they are honored
   // on the blank-new-row targets below; any other target pastes the parsed
   // values through the regular cell path instead of treating the whole
   // statement as literal text.
-  const insertPaste = parseInsertStatementPaste(text);
+  const preserveEmptyString = isInternalDataGridClipboardCopy(text);
+  const insertPaste = preserveEmptyString ? null : parseInsertStatementPaste(text);
   if (insertPaste) {
     const insertTargetRowId = batchAppendPasteTargetRowId();
     if (insertTargetRowId !== null) {
@@ -8811,57 +8817,204 @@ function pasteTextIntoGrid(text: string): boolean {
     return pasteRowsIntoSelection(insertPaste.rows);
   }
   const rows = parseDataGridClipboard(text);
-  const targetRowId = batchAppendPasteTargetRowId();
-  if (targetRowId !== null) {
-    return appendParsedRowsToBlankTarget(targetRowId, rows, visibleColumnIndexes.value);
+  if (rows.length === 1 && rows[0]?.length === 1 && !canAppendPastedRows() && fillSelectionWithValue(rows[0][0], { preserveEmptyString })) {
+    toast(t("grid.pasted"));
+    return true;
   }
-  const cellTarget = blankSelectionBatchAppendPasteTarget(rows);
-  if (cellTarget) return appendParsedRowsToBlankTarget(cellTarget.rowId, rows, cellTarget.columnIndexes);
-  return pasteRowsIntoSelection(rows, true);
+  const plan = buildGridPastePlan(rows, { preserveEmptyString });
+  if (!plan) return false;
+  const range = selectedRange.value;
+  const selectedWidth = range ? range.endCol - range.startCol + 1 : 1;
+  if (plan.overflow || plan.impact.skippedCells > 0 || (selectedWidth > 1 && selectedWidth !== plan.columns.length)) {
+    openGridPastePreview(text, rows, preserveEmptyString);
+    return false;
+  }
+  return applyGridPastePlan(plan);
 }
 
-function pasteRowsIntoSelection(rows: readonly (readonly (string | null)[])[], allowOverflow = false): boolean {
-  const allowDraftSelectionValue = selectedRangeTargetsOnlyDraftRow();
-
+function pasteRowsIntoSelection(rows: GridPasteRows) {
   if (rows.length === 1 && rows[0]?.length === 1 && fillSelectionWithValue(rows[0][0])) {
     toast(t("grid.pasted"));
     return true;
   }
+  const plan = buildGridPastePlan(rows, { allowOverflow: false });
+  return plan ? applyGridPastePlan(plan) : false;
+}
 
+type GridPasteRows = readonly (readonly (string | null)[])[];
+
+interface GridPastePlan {
+  impact: { overwrittenRows: number; newRows: number; skippedCells: number };
+  columns: { source: string; target: string | null }[];
+  rows: GridPasteRows;
+  updates: { item: RowItem; columnIndex: number; value: string | null }[];
+  append: Extract<ReturnType<typeof preparePastedRows>, { ok: true }>["plan"] | null;
+  overflow: boolean;
+  preserveEmptyString: boolean;
+  error?: string;
+}
+
+function pasteColumnIndexes(width: number, available: readonly number[], headers: readonly (string | null)[] | null): (number | null)[] {
+  if (!headers) return Array.from({ length: width }, (_, index) => available[index] ?? null);
+  const exact = new Map<string, Set<number>>();
+  const folded = new Map<string, Set<number>>();
+  for (const column of available) {
+    for (const name of [props.result.columns[column], props.sourceColumns?.[column]]) {
+      if (!name) continue;
+      const lower = name.toLowerCase();
+      if (!exact.has(name)) exact.set(name, new Set());
+      if (!folded.has(lower)) folded.set(lower, new Set());
+      exact.get(name)!.add(column);
+      folded.get(lower)!.add(column);
+    }
+  }
+  const used = new Set<number>();
+  return Array.from({ length: width }, (_, index) => {
+    const name = headers[index]?.trim() ?? "";
+    const matches = exact.get(name) ?? folded.get(name.toLowerCase());
+    if (matches?.size !== 1) return null;
+    const [column] = matches;
+    if (column === undefined || used.has(column)) return null;
+    used.add(column);
+    return column;
+  });
+}
+
+function buildGridPastePlan(rows: GridPasteRows, { headers = null, allowOverflow = true, preserveEmptyString = false }: { headers?: readonly (string | null)[] | null; allowOverflow?: boolean; preserveEmptyString?: boolean } = {}): GridPastePlan | null {
+  const rowNumberTarget = allowOverflow ? batchAppendPasteTargetRowId() : null;
+  const blankTarget = rowNumberTarget === null && allowOverflow ? blankSelectionBatchAppendPasteTarget(rows) : null;
+  const appendTarget = rowNumberTarget ?? blankTarget?.rowId ?? null;
   const start = pasteStartCell(allowOverflow);
-  if (!start) return false;
-  const columnIndexes = visibleColumnIndexes.value.slice(start.colIndex);
-  if (!columnIndexes.length) return false;
+  if (!props.editable || (appendTarget === null && !start)) return null;
+  const startRow = start?.rowIndex ?? 0;
+  const available = headers || rowNumberTarget !== null ? visibleColumnIndexes.value : (blankTarget?.columnIndexes ?? visibleColumnIndexes.value.slice(start?.colIndex ?? 0));
+  const width = rows.reduce((count, row) => Math.max(count, row.length), headers?.length ?? 0);
+  const columnIndexes = pasteColumnIndexes(width, available, headers);
 
-  // Pasting can change row visibility. Keep the original targets and column mapping.
-  const targets = displayRowRefs.value.slice(start.rowIndex, start.rowIndex + rows.length).map(rowItemFromDisplayRef);
+  // The display order and actual column indexes used in the preview also drive staging.
+  const targets = appendTarget === null ? displayRowRefs.value.slice(startRow, startRow + rows.length).map(rowItemFromDisplayRef) : [];
   const firstTarget = targets[0];
   const canAppend = allowOverflow && rows.length > 1 && !hasColumnSelection.value && canInsertRows.value && !isSaving.value && firstTarget?.sourceIndex !== undefined && canUpdateExistingRows.value && canEditRowItem(firstTarget);
   if (canAppend && targets[targets.length - 1]?.isDraft) targets.pop();
+  const overflow = canAppend && rows.length > targets.length;
+  const append = canInsertRows.value && (appendTarget !== null || overflow) ? preparePastedRows(appendTarget, rows.slice(targets.length), columnIndexes, { skipUnavailable: true, preserveEmptyString }) : null;
+  const prepared = append?.ok ? append.plan : null;
 
-  let applied = false;
+  const updates: GridPastePlan["updates"] = [];
+  const touchedRows = new Set<number>();
+  const suppliedColumns = new Set(prepared?.suppliedColumns);
+  const allowDraft = selectedRangeTargetsOnlyDraftRow();
+  for (const { rowOffset, columnOffset, value } of planDataGridPaste(rows, targets.length, columnIndexes.length)) {
+    const item = targets[rowOffset];
+    const columnIndex = columnIndexes[columnOffset];
+    if (!item || columnIndex == null || !canApplyGridSelectionValue({ isDraft: !!item.isDraft, allowDraft }) || !canEditCellItem(item, columnIndex)) continue;
+    updates.push({ item, columnIndex, value });
+    touchedRows.add(item.id);
+    suppliedColumns.add(columnIndex);
+  }
+  const columns = columnIndexes.map((column, index) => ({
+    source: headers?.[index] ?? String(index + 1),
+    target: column !== null && suppliedColumns.has(column) ? (props.result.columns[column] ?? null) : null,
+  }));
+  const totalCells = rows.reduce((count, row) => count + row.length, 0);
+  const impact = {
+    overwrittenRows: touchedRows.size + (prepared?.reusedRows ?? 0),
+    newRows: prepared ? prepared.rows.length - prepared.reusedRows : 0,
+    skippedCells: totalCells - updates.length - (prepared?.suppliedCells ?? 0),
+  };
+  const error = updates.length || prepared ? undefined : t(headers && columnIndexes.every((index) => index === null) ? "grid.pastePreview.noMatchingColumns" : "grid.pastePreview.noWritableCells");
+  return { impact, columns, rows, updates, append: prepared, overflow, preserveEmptyString, error };
+}
+
+function applyGridPastePlan(plan: GridPastePlan): boolean {
+  if (plan.error) return false;
   beginBatch();
   try {
-    if (canAppend && rows.length > targets.length) {
-      const result = appendPastedRows(null, rows.slice(targets.length), columnIndexes);
-      if (!result.ok && result.reason !== "empty-paste") {
-        toast(batchAppendPasteError(result.reason), 5000);
-        return false;
-      }
-      applied = result.ok;
+    if (plan.append) {
+      stagePreparedPastedRows(plan.append);
+      batchAppendPasteRowId.value = null;
     }
-    for (const { rowOffset, columnOffset, value } of planDataGridPaste(rows, targets.length, columnIndexes.length)) {
-      const item = targets[rowOffset];
-      const columnIndex = columnIndexes[columnOffset]!;
-      if (!item || !canApplyGridSelectionValue({ isDraft: !!item.isDraft, allowDraft: allowDraftSelectionValue }) || !canEditCellItem(item, columnIndex)) continue;
-      applyCellValueToItem(item, columnIndex, value);
-      applied = true;
+    for (const { item, columnIndex, value } of plan.updates) {
+      applyCellValueToItem(item, columnIndex, value, { preserveEmptyString: plan.preserveEmptyString });
     }
   } finally {
     commitBatch();
   }
-  if (applied) toast(t("grid.pasted"));
-  return applied;
+  toast(t("grid.pasted"));
+  return true;
+}
+
+function captureGridPasteContext() {
+  return {
+    result: props.result,
+    version: dataGridResultLifecycle.beginOperation(),
+    rows: displayRowRefs.value,
+    columns: visibleColumnIndexes.value,
+    cells: selectedRange.value,
+    rowSelection: selectedRowIds.value,
+    columnSelection: selectedColumnIndexes.value,
+    edits: pendingChangesVersion.value,
+  };
+}
+
+function isGridPasteContextCurrent(context: ReturnType<typeof captureGridPasteContext>): boolean {
+  return (
+    context.result === props.result &&
+    dataGridResultLifecycle.isCurrent(context.version) &&
+    context.rows === displayRowRefs.value &&
+    context.columns === visibleColumnIndexes.value &&
+    context.cells === selectedRange.value &&
+    context.rowSelection === selectedRowIds.value &&
+    context.columnSelection === selectedColumnIndexes.value &&
+    context.edits === pendingChangesVersion.value
+  );
+}
+
+const pendingGridPaste = shallowRef<{ text: string; autoRows: GridPasteRows; internal: boolean; context: ReturnType<typeof captureGridPasteContext> } | null>(null);
+const pastePreviewFormat = ref<DataGridPasteFormat>("auto");
+const pastePreviewHasHeader = ref(false);
+const pastePreviewOpen = computed({
+  get: () => pendingGridPaste.value !== null,
+  set: (open) => {
+    if (!open) pendingGridPaste.value = null;
+  },
+});
+
+function openGridPastePreview(text: string, autoRows = parseDataGridClipboard(text), internal = isInternalDataGridClipboardCopy(text)) {
+  pastePreviewFormat.value = "auto";
+  pastePreviewHasHeader.value = false;
+  pendingGridPaste.value = { text, autoRows, internal, context: captureGridPasteContext() };
+}
+
+const pastePreview = computed<{ plan: GridPastePlan | null; error?: string }>(() => {
+  const pending = pendingGridPaste.value;
+  if (!pending) return { plan: null };
+  if (!isGridPasteContextCurrent(pending.context) || !props.editable || isSaving.value) return { plan: null, error: t("grid.pastePreview.selectionChanged") };
+  try {
+    const format = pastePreviewFormat.value;
+    const rows = format === "auto" ? pending.autoRows : parseDataGridClipboard(pending.text, format);
+    const withHeader = pastePreviewHasHeader.value && format !== "text";
+    const plan = buildGridPastePlan(withHeader ? rows.slice(1) : rows, {
+      headers: withHeader ? (rows[0] ?? []) : null,
+      preserveEmptyString: format === "auto" && pending.internal,
+    });
+    return { plan, error: plan?.error ?? (plan ? undefined : t("grid.pastePreview.noWritableCells")) };
+  } catch (error) {
+    if (!(error instanceof DataGridPasteParseError)) throw error;
+    return { plan: null, error: t("grid.pastePreview.invalidFormat") };
+  }
+});
+
+function confirmGridPaste() {
+  const pending = pendingGridPaste.value;
+  const { plan, error } = pastePreview.value;
+  if (!pending || !isGridPasteContextCurrent(pending.context) || !plan || error) return;
+  pendingGridPaste.value = null;
+  applyGridPastePlan(plan);
+}
+
+function openSpecialPaste() {
+  void pasteClipboardIntoSelection(true).catch((error) => toast(t("grid.copyFailed", { message: error?.message || String(error) }), 5000));
 }
 
 function onGridPaste(event: ClipboardEvent) {
@@ -12658,6 +12811,13 @@ const gridContextMenuItems = computed<ContextMenuItem[]>(() => {
       },
     }),
     [
+      {
+        label: t("grid.pasteSpecial"),
+        icon: ClipboardPaste,
+        action: openSpecialPaste,
+        visible: !!props.editable,
+        disabled: !pasteStartCell(true) && !canAppendPastedRows(),
+      },
       { label: "", separator: true, visible: gridSnapshotContext !== null },
       {
         label: t(gridSnapshotContext === "rows" ? "gridSnapshot.openRows" : gridSnapshotContext === "columns" ? "gridSnapshot.openColumns" : "gridSnapshot.open"),
@@ -14855,6 +15015,18 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
       </template>
     </DataGridBulkEditDialog>
     <DataGridInsertRowsDialog v-if="insertRowsDialogMounted" v-model:open="insertRowsDialogOpen" :can-place-at-selection="canPlaceInsertAtSelection" :initial-position="insertPosition" @insert="insertRows" />
+    <DataGridPastePreviewDialog
+      v-if="pastePreviewOpen"
+      v-model:open="pastePreviewOpen"
+      v-model:format="pastePreviewFormat"
+      v-model:first-row-is-header="pastePreviewHasHeader"
+      :impact="pastePreview.plan?.impact ?? null"
+      :columns="pastePreview.plan?.columns ?? []"
+      :rows="pastePreview.plan?.rows ?? []"
+      :error="pastePreview.error"
+      :can-apply="!!pastePreview.plan && !pastePreview.error"
+      @apply="confirmGridPaste"
+    />
 
     <DataGridExtractorDialog v-model:open="extractorConfigOpen" :preference="selectedCopyPreference" :options="settingsStore.editorSettings.dataGridExtractorOptions" :items="copyPreferenceMenuItems" :preview="previewWithPreference" @save="saveExtractorConfiguration" />
     <DataGridCopyColumnNamesDialog v-if="copyColumnNamesDialogMounted" v-model:open="copyColumnNamesDialogOpen" :column-names="copyColumnNamesDialogColumns" :database-type="resolvedDatabaseType" :column-comments="columnCommentMap" @copy="copyText" />
