@@ -9,7 +9,7 @@ import { normalizeDataGridSaveError } from "@/lib/dataGrid/dataGridSql";
 import { isOpaqueAggregateStateColumnType } from "@/lib/dataGrid/binaryCellDownload";
 import { rowStatusFilterAfterAddingRow, type RowStatusFilter } from "@/lib/dataGrid/gridRowStatus";
 import type { GridNewRowMeta, GridNewRowPlacement } from "@/lib/dataGrid/gridNewRowPlacement";
-import { supportsDataGridTransaction } from "@/lib/table/tableEditing";
+import { isSalesforceNewRowReadonlyColumn, supportsDataGridTransaction } from "@/lib/table/tableEditing";
 import { useConnectionStore } from "@/stores/connectionStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useProductionSafetyStore } from "@/stores/productionSafetyStore";
@@ -728,6 +728,12 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
     if (isBatching) batchMutated = true;
   }
 
+  function recordEditUndoSnapshot() {
+    if (isBatching && batchUndoSnapshotPushed) return;
+    pushUndoSnapshot();
+    if (isBatching) batchUndoSnapshotPushed = true;
+  }
+
   function tableColumnForGridColumn(columnIndex: number): ColumnInfo | undefined {
     if (isBatching && batchColumnInfoCache) {
       if (batchColumnInfoCache.has(columnIndex)) {
@@ -988,11 +994,10 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
   }
 
   function applyCellValue(rowId: number, col: number, value: string | null, options: ApplyCellValueOptions = {}) {
-    const item = getRowItem(rowId);
-    applyCellValueToItem(item, rowId, col, value, options);
+    applyCellValueToItem(getRowItem(rowId), col, value, options);
   }
 
-  function applyCellValueToItem(item: RowItem | undefined, rowId: number, col: number, value: string | null, options: ApplyCellValueOptions = {}) {
+  function applyCellValueToItem(item: RowItem | undefined, col: number, value: string | null, options: ApplyCellValueOptions = {}) {
     if (!canEditColumn(col)) return;
     if (!item || item.isDeleted) return;
 
@@ -1002,14 +1007,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
       const nextDraftRow = [...quickEntryDraftRow.value];
       nextDraftRow[col] = value === null ? null : coerceCellValue(value, oldVal, col, options);
       if (nextDraftRow[col] === oldVal) return;
-      if (isBatching) {
-        if (!batchUndoSnapshotPushed) {
-          pushUndoSnapshot();
-          batchUndoSnapshotPushed = true;
-        }
-      } else {
-        pushUndoSnapshot();
-      }
+      recordEditUndoSnapshot();
       quickEntryDraftRow.value = draftRowHasValue(nextDraftRow) ? nextDraftRow : emptyDraftRow();
       markBatchMutated();
       if (!isBatching) {
@@ -1026,14 +1024,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
       const oldVal = row[col];
       const newVal = value === null ? null : coerceCellValue(value, oldVal, col, options);
       if (newVal === oldVal) return;
-      if (isBatching) {
-        if (!batchUndoSnapshotPushed) {
-          pushUndoSnapshot();
-          batchUndoSnapshotPushed = true;
-        }
-      } else {
-        pushUndoSnapshot();
-      }
+      recordEditUndoSnapshot();
       row[col] = newVal;
       updateClonedRowEditedColumns(item.newIndex, col, newVal);
       markBatchMutated();
@@ -1055,14 +1046,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
     const newVal = value === null ? null : coerceCellValue(value, oldVal, col, options);
     if (newVal === currentVal) return;
     if (newVal !== oldVal) {
-      if (isBatching) {
-        if (!batchUndoSnapshotPushed) {
-          pushUndoSnapshot();
-          batchUndoSnapshotPushed = true;
-        }
-      } else {
-        pushUndoSnapshot();
-      }
+      recordEditUndoSnapshot();
       if (!dirtyRows.value.has(item.sourceIndex)) dirtyRows.value.set(item.sourceIndex, new Map());
       dirtyRows.value.get(item.sourceIndex)!.set(col, newVal);
       markBatchMutated();
@@ -1070,16 +1054,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
         enterTransaction();
       }
     } else {
-      if (hasPendingCellChange) {
-        if (isBatching) {
-          if (!batchUndoSnapshotPushed) {
-            pushUndoSnapshot();
-            batchUndoSnapshotPushed = true;
-          }
-        } else {
-          pushUndoSnapshot();
-        }
-      }
+      if (hasPendingCellChange) recordEditUndoSnapshot();
       rowChanges?.delete(col);
       if (rowChanges?.size === 0) dirtyRows.value.delete(item.sourceIndex);
       if (hasPendingCellChange) markBatchMutated();
@@ -1088,7 +1063,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
       dirtyRows.value = new Map(dirtyRows.value);
       touchPendingChanges();
     }
-    onCellValueChanged?.(rowId, col);
+    onCellValueChanged?.(item.id, col);
   }
 
   function stageCellReplacements(changes: readonly import("@/lib/dataGrid/dataGridReplace").DataGridCellReplacement[]): number {
@@ -1104,7 +1079,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
         const data = rowDataWithChanges(row, rowId);
         if (typeof data[col] !== "string" || data[col] !== sourceValue || value === previousValue) continue;
         const item: RowItem = { id: rowId, sourceIndex: rowId, data, isNew: false, isDeleted: false, isDirtyCol: [], status: "clean" };
-        applyCellValueToItem(item, rowId, col, value, { preserveEmptyString: true });
+        applyCellValueToItem(item, col, value, { preserveEmptyString: true });
         const currentValue = rowDataWithChanges(row, rowId)[col];
         if (currentValue !== previousValue) {
           changed++;
@@ -1240,25 +1215,25 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
     return row.every((value) => value === null || (typeof value === "string" && value.trim() === ""));
   }
 
-  function appendPastedRowsToNewRow(targetRowId: number, pastedRows: readonly (readonly (string | null)[])[], columnIndexes: readonly number[], columnNames?: readonly string[] | null): DataGridAppendPastedRowsResult {
+  function appendPastedRows(targetRowId: number | null, pastedRows: readonly (readonly (string | null)[])[], columnIndexes: readonly number[], columnNames?: readonly string[] | null): DataGridAppendPastedRowsResult {
     if (!editable.value) return { ok: false, reason: "not-editable" };
     if (pastedRows.every((row) => row.every((value) => value === ""))) {
       return { ok: false, reason: "empty-paste" };
     }
 
-    const target = getRowItem(targetRowId);
-    if ((!target?.isNew && !target?.isDraft) || target.isDeleted || isSavingNewRow(target)) {
-      return { ok: false, reason: "invalid-target" };
+    const target = targetRowId === null ? undefined : getRowItem(targetRowId);
+    const targetIsDraft = target?.isDraft === true;
+    const insertIndex = target?.newIndex ?? newRows.value.length;
+    if (targetRowId !== null) {
+      if ((!target?.isNew && !targetIsDraft) || !target || target.isDeleted || isSavingNewRow(target)) {
+        return { ok: false, reason: "invalid-target" };
+      }
+      if (targetIsDraft) ensureQuickEntryDraftRow();
+      const targetRow = targetIsDraft ? quickEntryDraftRow.value : newRows.value[insertIndex];
+      if (!targetRow || !isBlankNewRow(targetRow)) return { ok: false, reason: "target-not-empty" };
     }
 
-    const targetIsDraft = target.isDraft === true;
-    if (targetIsDraft) ensureQuickEntryDraftRow();
-    const targetNewIndex = target.newIndex;
-    const targetRow = targetIsDraft ? quickEntryDraftRow.value : targetNewIndex === undefined ? undefined : newRows.value[targetNewIndex];
-    if (!targetRow || !isBlankNewRow(targetRow)) return { ok: false, reason: "target-not-empty" };
-
-    const pastedColumnCount = Math.max(...pastedRows.map((row) => row.length));
-    if (pastedColumnCount <= 0) return { ok: false, reason: "empty-paste" };
+    const pastedColumnCount = pastedRows.reduce((count, row) => Math.max(count, row.length), 0);
 
     // With explicit column names (SQL INSERT), align pasted values by column
     // name instead of visible position. Unknown names are ignored together
@@ -1275,24 +1250,26 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
         const columnIndex = nameToColumnIndex.get(name.toLowerCase());
         if (columnIndex !== undefined) valueTargets.push({ columnIndex, valueIndex });
       });
-      if (valueTargets.length === 0) return { ok: false, reason: "no-matching-columns" };
     } else {
       columnIndexes.slice(0, pastedColumnCount).forEach((columnIndex, valueIndex) => valueTargets.push({ columnIndex, valueIndex }));
     }
-    if (valueTargets.some(({ columnIndex }) => !canEditColumn(columnIndex))) return { ok: false, reason: "readonly-column" };
+    if (valueTargets.length === 0) return { ok: false, reason: "no-matching-columns" };
+    const customReadonlyColumns = new Set((customSaveHandler?.value?.readonlyColumns ?? []).map((name) => name.toLowerCase()));
+    const hasReadonlyTarget = valueTargets.some(({ columnIndex }) => {
+      const column = result.value.columns[columnIndex] ?? "";
+      const sourceColumn = sourceColumns.value?.[columnIndex] ?? column;
+      return !canEditColumn(columnIndex) || customReadonlyColumns.has(column.toLowerCase()) || isSalesforceNewRowReadonlyColumn(databaseType.value, sourceColumn, tableMeta.value?.columns ?? []);
+    });
+    if (hasReadonlyTarget) return { ok: false, reason: "readonly-column" };
 
-    const nextRows = newRows.value.map((row) => [...row]);
-    const nextMeta = cloneNewRowMeta(newRowMeta.value);
     let reusableNewRowCount = 0;
-    if (!targetIsDraft) {
-      for (let rowIndex = targetNewIndex!; rowIndex < nextRows.length && reusableNewRowCount < pastedRows.length; rowIndex++) {
-        if (!isBlankNewRow(nextRows[rowIndex]!)) break;
-        reusableNewRowCount++;
-      }
+    for (const row of newRows.value.slice(insertIndex, insertIndex + pastedRows.length)) {
+      if (!isBlankNewRow(row)) break;
+      reusableNewRowCount++;
     }
     const shouldClearColumn = clonedColumnClearPredicate();
     const mappedRows = pastedRows.map((pastedRow, rowIndex) => {
-      const nextRow = rowIndex < reusableNewRowCount ? nextRows[targetNewIndex! + rowIndex]! : emptyDraftRow();
+      const nextRow = rowIndex < reusableNewRowCount ? [...newRows.value[insertIndex + rowIndex]!] : emptyDraftRow();
       for (const { columnIndex, valueIndex } of valueTargets) {
         if (valueIndex >= pastedRow.length) continue;
         // Pasting a copied row into a new row must not reuse its generated key.
@@ -1306,27 +1283,15 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
       return nextRow;
     });
 
-    pushUndoSnapshot();
-    if (targetIsDraft) {
-      nextRows.push(...mappedRows);
-      for (let i = 0; i < mappedRows.length; i++) nextMeta.push(allocateNewRowMeta(null));
-      quickEntryDraftRow.value = emptyDraftRow();
-    } else {
-      // Reused blank rows keep their original placement; rows added beyond the
-      // reusable count append at the end (preserving existing paste behavior).
-      const newMetas = mappedRows.map((_, rowOffset) => {
-        if (rowOffset < reusableNewRowCount) {
-          return nextMeta[targetNewIndex! + rowOffset] ?? allocateNewRowMeta(null);
-        }
-        return allocateNewRowMeta(null);
-      });
-      nextMeta.splice(targetNewIndex!, reusableNewRowCount, ...newMetas);
-      nextRows.splice(targetNewIndex!, reusableNewRowCount, ...mappedRows);
-    }
-    newRows.value = nextRows;
-    newRowMeta.value = nextMeta;
+    recordEditUndoSnapshot();
+    const end = insertIndex + reusableNewRowCount;
+    const mappedMeta = mappedRows.map((_, offset) => (offset < reusableNewRowCount ? newRowMeta.value[insertIndex + offset] : undefined) ?? allocateNewRowMeta(null));
+    newRows.value = [...newRows.value.slice(0, insertIndex), ...mappedRows, ...newRows.value.slice(end)];
+    newRowMeta.value = [...newRowMeta.value.slice(0, insertIndex), ...mappedMeta, ...newRowMeta.value.slice(end)];
+    if (targetIsDraft) quickEntryDraftRow.value = emptyDraftRow();
     rowStatusFilter.value = rowStatusFilterAfterAddingRow(rowStatusFilter.value);
-    touchPendingChanges();
+    markBatchMutated();
+    if (!isBatching) touchPendingChanges();
     if (useTransaction.value && !transactionActive.value) {
       enterTransaction();
     }
@@ -2350,12 +2315,13 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
     commitEditAndMaybeAutoSave,
     commitEditFromBlur,
     applyCellValue,
+    applyCellValueToItem,
     restoreCellValue,
     cancelEdit,
     onEditKeydown,
     addRow,
     addRows,
-    appendPastedRowsToNewRow,
+    appendPastedRows,
     cloneRow,
     cloneRows,
     applyDeleteRows,

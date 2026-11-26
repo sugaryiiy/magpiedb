@@ -688,7 +688,7 @@ describe("useDataGridEditor cell mutation notifications", () => {
   });
 });
 
-describe("useDataGridEditor appendPastedRowsToNewRow", () => {
+describe("useDataGridEditor appendPastedRows", () => {
   beforeEach(() => {
     mocks.getConfig.mockReturnValue({ id: "connection-1", db_type: "postgres" });
   });
@@ -696,7 +696,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("fills the selected blank new row and appends remaining rows using visible columns", () => {
     const editor = createEditor();
 
-    const result = editor.appendPastedRowsToNewRow(
+    const result = editor.appendPastedRows(
       -1,
       [
         ["Ada", "Lovelace"],
@@ -718,7 +718,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
 
     // Visible columns are [2, 0]: "last" first, "first" second. The INSERT
     // column names must map values to the real grid columns, not positions.
-    const result = editor.appendPastedRowsToNewRow(-1, [["Lovelace", "Ada"]], [2, 0], ["last", "first"]);
+    const result = editor.appendPastedRows(-1, [["Lovelace", "Ada"]], [2, 0], ["last", "first"]);
 
     expect(result).toEqual({ ok: true, rowCount: 1 });
     expect(editor.newRows.value).toEqual([["Ada", null, "Lovelace"]]);
@@ -727,7 +727,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("matches INSERT column names case-insensitively and ignores unknown names", () => {
     const editor = createEditor(["first", "hidden", "last"]);
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["Ada", "extra", "Lovelace"]], [0, 1, 2], ["FIRST", "not_here", "Last"]);
+    const result = editor.appendPastedRows(-1, [["Ada", "extra", "Lovelace"]], [0, 1, 2], ["FIRST", "not_here", "Last"]);
 
     expect(result).toEqual({ ok: true, rowCount: 1 });
     expect(editor.newRows.value).toEqual([["Ada", null, "Lovelace"]]);
@@ -736,7 +736,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("rejects an INSERT paste when no column names match", () => {
     const editor = createEditor(["first", "hidden", "last"]);
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["x"]], [0, 1, 2], ["nope"]);
+    const result = editor.appendPastedRows(-1, [["x"]], [0, 1, 2], ["nope"]);
 
     expect(result).toEqual({ ok: false, reason: "no-matching-columns" });
     // The pre-seeded blank new row stays untouched.
@@ -750,7 +750,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
       { name: "last", data_type: "varchar" },
     ]);
 
-    const result = editor.appendPastedRowsToNewRow(
+    const result = editor.appendPastedRows(
       -1,
       [
         ["1", "Lovelace"],
@@ -771,7 +771,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
 
     expect(editor.canEditColumn(0)).toBe(false);
     expect(editor.canEditColumn(2)).toBe(true);
-    expect(editor.appendPastedRowsToNewRow(-1, [["Ada"]], [0])).toEqual({ ok: false, reason: "readonly-column" });
+    expect(editor.appendPastedRows(-1, [["Ada"]], [0])).toEqual({ ok: false, reason: "readonly-column" });
     editor.applyCellValue(0, 0, null);
     expect(editor.dirtyRows.value.size).toBe(0);
     editor.cloneRow(0);
@@ -835,7 +835,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
       [null, null, null],
     ];
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["Ada"], ["Grace"]], [0, 2]);
+    const result = editor.appendPastedRows(-1, [["Ada"], ["Grace"]], [0, 2]);
 
     expect(result).toEqual({ ok: true, rowCount: 2 });
     expect(editor.newRows.value).toEqual([
@@ -848,7 +848,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
     const editor = createEditor();
     editor.newRows.value = [];
 
-    const result = editor.appendPastedRowsToNewRow(
+    const result = editor.appendPastedRows(
       DATA_GRID_QUICK_ENTRY_DRAFT_ROW_ID,
       [
         ["Ada", "Lovelace"],
@@ -881,7 +881,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
     editor.newRows.value = [];
     editor.quickEntryDraftRow.value = ["already", null, null];
 
-    const result = editor.appendPastedRowsToNewRow(DATA_GRID_QUICK_ENTRY_DRAFT_ROW_ID, [["Ada"]], [0, 2]);
+    const result = editor.appendPastedRows(DATA_GRID_QUICK_ENTRY_DRAFT_ROW_ID, [["Ada"]], [0, 2]);
 
     expect(result).toEqual({ ok: false, reason: "target-not-empty" });
     expect(editor.newRows.value).toEqual([]);
@@ -891,7 +891,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("truncates pasted columns that exceed the visible table columns", () => {
     const editor = createEditor();
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["Ada", "Byron", "Lovelace"]], [0, 2]);
+    const result = editor.appendPastedRows(-1, [["Ada", "Byron", "Lovelace"]], [0, 2]);
 
     expect(result).toEqual({ ok: true, rowCount: 1 });
     expect(editor.newRows.value).toEqual([["Ada", null, "Byron"]]);
@@ -901,7 +901,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("rejects an empty textual clipboard payload without changing pending rows", () => {
     const editor = createEditor();
 
-    const result = editor.appendPastedRowsToNewRow(-1, [[""]], [0, 2]);
+    const result = editor.appendPastedRows(-1, [[""]], [0, 2]);
 
     expect(result).toEqual({ ok: false, reason: "empty-paste" });
     expect(editor.newRows.value).toEqual([[null, null, null]]);
@@ -911,7 +911,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("rejects a paste that targets a read-only visible column", () => {
     const editor = createEditor(["first", undefined, "last"]);
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["Ada"]], [1]);
+    const result = editor.appendPastedRows(-1, [["Ada"]], [1]);
 
     expect(result).toEqual({ ok: false, reason: "readonly-column" });
     expect(editor.newRows.value).toEqual([[null, null, null]]);
@@ -921,7 +921,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
     const editor = createEditor();
     editor.newRows.value = [["already", null, null]];
 
-    const result = editor.appendPastedRowsToNewRow(-1, [["Ada"]], [0, 2]);
+    const result = editor.appendPastedRows(-1, [["Ada"]], [0, 2]);
 
     expect(result).toEqual({ ok: false, reason: "target-not-empty" });
     expect(editor.newRows.value).toEqual([["already", null, null]]);
@@ -930,7 +930,7 @@ describe("useDataGridEditor appendPastedRowsToNewRow", () => {
   it("treats a batch append as one undoable change", () => {
     const editor = createEditor();
 
-    editor.appendPastedRowsToNewRow(-1, [["Ada"], ["Grace"]], [0, 2]);
+    editor.appendPastedRows(-1, [["Ada"], ["Grace"]], [0, 2]);
     editor.undoPendingChange();
     expect(editor.newRows.value).toEqual([[null, null, null]]);
 

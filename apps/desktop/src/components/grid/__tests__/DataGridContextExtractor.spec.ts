@@ -16,12 +16,20 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock("@/lib/backend/api", () => ({
-  buildDataGridContextFilterCondition: mocks.buildDataGridContextFilterCondition,
-  buildTableSelectSql: mocks.buildTableSelectSql,
-  executeMulti: mocks.executeMulti,
-  cancelQuery: mocks.cancelQuery,
-}));
+vi.mock("@/lib/backend/api", async () => {
+  const { localGridCopy } = await import("@/lib/dataGrid/localGridCopy");
+  return {
+    buildDataGridContextFilterCondition: mocks.buildDataGridContextFilterCondition,
+    buildTableSelectSql: mocks.buildTableSelectSql,
+    executeMulti: mocks.executeMulti,
+    cancelQuery: mocks.cancelQuery,
+    extractDataGridSelection: async (request: Parameters<typeof localGridCopy>[0]) => {
+      const result = localGridCopy(request);
+      if (!result) throw new Error("Grid copy format is unavailable in the test backend");
+      return result;
+    },
+  };
+});
 
 vi.mock("@/composables/useToast", () => ({
   useToast: () => ({ toast: mocks.toast }),
@@ -124,15 +132,41 @@ function gridCell(host: HTMLElement): HTMLElement {
   return cell;
 }
 
+function gridRoot(host: HTMLElement): HTMLElement {
+  const root = host.querySelector<HTMLElement>("[data-grid-root]");
+  if (!root) throw new Error("Data grid root not found");
+  return root;
+}
+
+function selectGridCell(host: HTMLElement) {
+  const cell = gridCell(host);
+  cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+  cell.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
+  cell.click();
+  return cell;
+}
+
+function selectNativeGridText(host: HTMLElement, text: string) {
+  const region = document.createElement("span");
+  region.setAttribute("data-native-clipboard", "");
+  region.tabIndex = 0;
+  region.textContent = text;
+  gridRoot(host).append(region);
+  region.focus();
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(region);
+  selection.addRange(range);
+  return { region, selection };
+}
+
 function pasteGridCell(host: HTMLElement, value: string) {
   const cell = gridCell(host);
   cell.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
   window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0 }));
   const paste = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(paste, "clipboardData", { value: { getData: () => value } });
-  const gridRoot = host.querySelector<HTMLElement>("[data-grid-root]");
-  if (!gridRoot) throw new Error("Data grid root not found");
-  gridRoot.dispatchEvent(paste);
+  gridRoot(host).dispatchEvent(paste);
 }
 
 function mountGrid(initialResult = largeValueResult(), onReload?: () => void) {
@@ -253,11 +287,101 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.getSelection()?.removeAllRanges();
   for (const { app, host } of mountedApps.splice(0)) {
     app.unmount();
     host.remove();
   }
   document.querySelectorAll("[data-dbx-context-menu]").forEach((menu) => menu.remove());
+});
+
+describe("DataGrid copy from a selected cell", () => {
+  it.each([
+    ["Cmd+C", { metaKey: true }],
+    ["Ctrl+C", { ctrlKey: true }],
+  ])("copies the raw value on %s after one click without opening an editor", async (_shortcut, modifier) => {
+    const value = "raw\tvalue\nsecond line";
+    const { host } = mountGrid(hydratedResult(1, value));
+    await settle();
+
+    const cell = selectGridCell(host);
+    await settle();
+    expect(cell.classList.contains("cell-selected")).toBe(true);
+    expect(cell.querySelector("input, textarea, [contenteditable]")).toBeNull();
+    expect(document.activeElement).toBe(gridRoot(host));
+
+    const event = new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true, ...modifier });
+    gridRoot(host).dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledExactlyOnceWith(value));
+  });
+
+  it("copies the focused grid selection on a native copy event", async () => {
+    const { host } = mountGrid(hydratedResult(1, "selected value"));
+    await settle();
+    selectGridCell(host);
+
+    const event = new Event("copy", { bubbles: true, cancelable: true });
+    gridRoot(host).dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledExactlyOnceWith("selected value"));
+  });
+
+  it("clears a stale native text selection when the user selects a cell", async () => {
+    const { host } = mountGrid(hydratedResult(1, "selected value"));
+    await settle();
+    const { selection } = selectNativeGridText(host, "previous selection");
+    expect(selection.toString()).toBe("previous selection");
+
+    selectGridCell(host);
+    expect(selection.rangeCount).toBe(0);
+
+    const event = new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    gridRoot(host).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(mocks.copyToClipboard).toHaveBeenCalledExactlyOnceWith("selected value"));
+  });
+
+  it("leaves selected detail text with the native clipboard", async () => {
+    const { host } = mountGrid(hydratedResult(1, "selected value"));
+    await settle();
+    selectGridCell(host);
+    const { region, selection } = selectNativeGridText(host, "detail text");
+
+    const shortcut = new KeyboardEvent("keydown", { key: "c", metaKey: true, bubbles: true, cancelable: true });
+    const copy = new Event("copy", { bubbles: true, cancelable: true });
+    region.dispatchEvent(shortcut);
+    region.dispatchEvent(copy);
+
+    expect(shortcut.defaultPrevented).toBe(false);
+    expect(copy.defaultPrevented).toBe(false);
+    expect(selection.toString()).toBe("detail text");
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("lets a focused native textbox handle shortcuts and native copy events", async () => {
+    const { host } = mountGrid(hydratedResult(1, "selected value"));
+    await settle();
+    selectGridCell(host);
+    const input = host.querySelector<HTMLTextAreaElement>('textarea[placeholder="WHERE"]')!;
+    input.value = "keep textbox selection";
+    input.focus();
+    input.select();
+
+    const shortcut = new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+    const copy = new Event("copy", { bubbles: true, cancelable: true });
+    input.dispatchEvent(shortcut);
+    input.dispatchEvent(copy);
+
+    expect(shortcut.defaultPrevented).toBe(false);
+    expect(copy.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(input.value.length);
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+  });
 });
 
 describe("DataGrid context menu target lifecycle", () => {

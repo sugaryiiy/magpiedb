@@ -9,6 +9,7 @@ import type { DataGridTableMeta } from "@/lib/dataGrid/dataGridSql";
 import type { CellSelectionMatrix, SelectionData } from "@/lib/dataGrid/gridSelection";
 import type { CellValue } from "@/lib/dataGrid/cellValue";
 import { extractDataGridSelection, exportQueryResultCsv, exportQueryResultJson } from "@/lib/backend/api";
+import { BackendErrorException, LEGACY_BACKEND_ERROR_CODE } from "@/lib/backend/errorUtils";
 import { DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS } from "@/lib/dataGrid/dataGridCopyExtractor";
 import { clearDataGridClipboardCopy, parseDataGridClipboard } from "@/lib/dataGrid/dataGridClipboard";
 import { MONGO_DOCUMENT_GRID_NULL, mongoDocumentGridExternalValue } from "@/lib/mongo/mongoDocumentValues";
@@ -707,6 +708,29 @@ describe("useDataGridExport prepared row statements", () => {
         columns: [expect.objectContaining({ displayName: "name" })],
       }),
     );
+  });
+
+  it("copies the selected value when the saved clipboard format is unavailable on Go", async () => {
+    const matrix: CellSelectionMatrix = { rowIndexes: [0], columnIndexes: [1], columns: ["name"], rows: [["Ada, Grace"]] };
+    const state = createExportState(editableTable, ["id", "name"], matrix, [1, "Ada, Grace"]);
+    vi.mocked(extractDataGridSelection).mockRejectedValueOnce(
+      new BackendErrorException({
+        version: 1,
+        code: LEGACY_BACKEND_ERROR_CODE,
+        messageKey: "backendErrors.legacy",
+        messageParams: {},
+        source: "go",
+        operationOutcome: "unknown",
+        detail: "This endpoint or database capability has not yet been migrated to Go: /api/query/extract-data-grid-selection",
+      }),
+    );
+    vi.mocked(extractDataGridSelection).mockResolvedValueOnce({ text: "Ada, Grace", mimeType: "text/plain", fileExtension: "txt", rowCount: 1, columnCount: 1 });
+
+    await expect(state.copyWithPreference("csv", undefined, { fallbackToSmart: true })).resolves.toBe(true);
+
+    expect(extractDataGridSelection).toHaveBeenNthCalledWith(1, expect.objectContaining({ extractor: "csv", rows: [["Ada, Grace"]] }));
+    expect(extractDataGridSelection).toHaveBeenNthCalledWith(2, expect.objectContaining({ extractor: "raw", rows: [["Ada, Grace"]] }));
+    expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith("Ada, Grace");
   });
 
   it("preserves the effective row-header TSV matrix across copy and paste", async () => {

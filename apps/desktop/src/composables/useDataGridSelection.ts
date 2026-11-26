@@ -605,7 +605,11 @@ export function useDataGridSelection(options: UseDataGridSelectionOptions) {
   }
 
   function focusGridWithoutScrolling() {
-    gridRef.value?.focus({ preventScroll: true });
+    const grid = gridRef.value;
+    if (!grid) return;
+    // Pointer selection prevents the browser's default removal of old text ranges.
+    grid.ownerDocument.getSelection()?.removeAllRanges();
+    grid.focus({ preventScroll: true });
   }
 
   function beginCellSelection(rowIndex: number, colIndex: number, event: MouseEvent) {

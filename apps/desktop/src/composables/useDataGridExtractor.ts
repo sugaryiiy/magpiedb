@@ -21,7 +21,7 @@ import {
 } from "@/lib/dataGrid/dataGridCopyExtractor";
 import type { DataGridTableMeta } from "@/lib/dataGrid/dataGridSql";
 import { binaryCellClipboardText } from "@/lib/dataGrid/binaryCellDownload";
-import { formatError } from "@/lib/backend/errorUtils";
+import { formatError, normalizeBackendError } from "@/lib/backend/errorUtils";
 import { parseJsonPreservingLargeNumbers, stringifyJsonPreservingLargeNumbers } from "@/lib/common/safeJsonFormat";
 import { tableMetaWithoutOptionalDatabaseQualifier } from "@/lib/table/tableSelectSql";
 import type { DatabaseType } from "@/types/database";
@@ -385,7 +385,11 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
 
   async function extractWithExtractor(extractor: DataGridCopyExtractorId, extractorOptions: DataGridExtractorOptions = options.extractorOptions?.value ?? DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS, maxRows?: number): Promise<ResolvedDataGridExtraction | null> {
     const initialRequest = buildRequest(extractor, extractorOptions);
-    if (!initialRequest) return null;
+    return initialRequest ? extractRequest(initialRequest, maxRows) : null;
+  }
+
+  async function extractRequest(initialRequest: DataGridExtractRequest, maxRows?: number): Promise<ResolvedDataGridExtraction | null> {
+    const { extractor } = initialRequest;
     const rowLimit = maxRows === undefined ? undefined : Math.min(initialRequest.rows.length, maxRows);
     const request = await resolveRequestSourceValues(initialRequest, rowLimit);
     const mongoResult = await resolveMongoExtractorResult(extractor, request, rowLimit);
@@ -394,30 +398,45 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
     return { initialRequest, request, result };
   }
 
-  async function copyWithExtractor(extractor: DataGridCopyExtractorId, extractorOptions: DataGridExtractorOptions = options.extractorOptions?.value ?? DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS): Promise<boolean> {
+  async function copyWithExtractor(extractor: DataGridCopyExtractorId, extractorOptions: DataGridExtractorOptions = options.extractorOptions?.value ?? DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS, fallbackExtractor?: DataGridCopyExtractorId): Promise<boolean> {
     if (hasUnsupportedDiscreteSelection.value && !hasContextPredicateTarget(extractor)) {
       toast(t("grid.copyExtractorUnsupportedSelection"), 5000);
       return false;
     }
-    if (!canCopyWithExtractor(extractor, extractorOptions)) return false;
+    if (!canCopyWithExtractor(extractor, extractorOptions)) {
+      if (!fallbackExtractor || !canCopyWithExtractor(fallbackExtractor, extractorOptions)) return false;
+      extractor = fallbackExtractor;
+    }
     try {
-      const extraction = await extractWithExtractor(extractor, extractorOptions);
+      const initialRequest = buildRequest(extractor, extractorOptions);
+      if (!initialRequest) return false;
+      // Snapshot both requests before awaiting in case the grid selection changes.
+      const fallbackRequest = fallbackExtractor && fallbackExtractor !== extractor ? buildRequest(fallbackExtractor, extractorOptions) : null;
+      let extraction: ResolvedDataGridExtraction | null;
+      try {
+        extraction = await extractRequest(initialRequest);
+      } catch (error) {
+        const backendError = normalizeBackendError(error);
+        if (!fallbackRequest || backendError?.source !== "go" || backendError.detail !== "This endpoint or database capability has not yet been migrated to Go: /api/query/extract-data-grid-selection") throw error;
+        extraction = await extractRequest(fallbackRequest);
+      }
       if (!extraction) return false;
       const { request, result } = extraction;
       // Derive the grid paste-back payload from the effective request schema so
       // hidden support columns, row headers, NULLs, tabs, and newlines keep the
       // same shape and values as the rendered raw text or TSV.
-      const isGridTabularCopy = extractor === "raw" || extractor === "tsv" || extractor === "tsv-with-headers";
+      const copiedExtractor = request.extractor;
+      const isGridTabularCopy = copiedExtractor === "raw" || copiedExtractor === "tsv" || copiedExtractor === "tsv-with-headers";
       const gridCopy = isGridTabularCopy
         ? (() => {
-            const includeRowHeader = extractor !== "raw" && request.options.dsv.includeRowHeader;
+            const includeRowHeader = copiedExtractor !== "raw" && request.options.dsv.includeRowHeader;
             const rawRows = requestSources.get(request)?.rawRows ?? request.rows;
             const rows = rawRows.map((row, rowIndex) => {
               const selectedRow = request.selectedColumnIndexes.map((index) => row[index]);
               return includeRowHeader ? [rowIndex + 1, ...selectedRow] : selectedRow;
             });
             const selectedHeaders = request.selectedColumnIndexes.map((index) => request.columns[index]?.displayName ?? "");
-            const header = extractor === "tsv-with-headers" ? (includeRowHeader ? ["#", ...selectedHeaders] : selectedHeaders) : undefined;
+            const header = copiedExtractor === "tsv-with-headers" ? (includeRowHeader ? ["#", ...selectedHeaders] : selectedHeaders) : undefined;
             return { rows, header };
           })()
         : undefined;
@@ -440,13 +459,15 @@ export function useDataGridExtractor(options: UseDataGridExtractorOptions) {
     return { ...result, sourceRowCount, truncated: sourceRowCount > result.rowCount };
   }
 
-  async function copyWithPreference(preference: DataGridCopyPreference, extractorOptions: DataGridExtractorOptions = options.extractorOptions?.value ?? DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS): Promise<boolean> {
+  async function copyWithPreference(preference: DataGridCopyPreference, extractorOptions: DataGridExtractorOptions = options.extractorOptions?.value ?? DEFAULT_DATA_GRID_EXTRACTOR_OPTIONS, { fallbackToSmart = false } = {}): Promise<boolean> {
     if (hasUnsupportedDiscreteSelection.value) {
       toast(t("grid.copyExtractorUnsupportedSelection"), 5000);
       return false;
     }
     const extractor = resolveCopyPreference(preference, extractorOptions);
-    return extractor ? copyWithExtractor(extractor, extractorOptions) : false;
+    if (!extractor) return false;
+    const fallback = fallbackToSmart && preference !== "smart" ? resolveCopyPreference("smart", extractorOptions) : null;
+    return copyWithExtractor(extractor, extractorOptions, fallback ?? undefined);
   }
 
   async function previewWithPreference(preference: DataGridCopyPreference, extractorOptions: DataGridExtractorOptions): Promise<DataGridExtractPreview> {

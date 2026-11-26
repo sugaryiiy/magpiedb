@@ -103,6 +103,46 @@ describe("planDataGridPaste", () => {
 });
 
 describe("parseDataGridClipboard", () => {
+  it("splits consistent comma-separated records while preserving plain field text", () => {
+    expect(parseDataGridClipboard("\uFEFF1, Ada ,\r\n,Grace,NULL\r\n")).toEqual([
+      ["1", " Ada ", ""],
+      ["", "Grace", "NULL"],
+    ]);
+  });
+
+  it("keeps delimiters, line endings, and escaped quotes inside quoted CSV fields", () => {
+    expect(parseDataGridClipboard('"Last, First","tab\tinside\r\nsecond ""line""",\r\nOther,"",end')).toEqual([
+      ["Last, First", 'tab\tinside\r\nsecond "line"', ""],
+      ["Other", "", "end"],
+    ]);
+    expect(parseDataGridClipboard('"Last, First",value')).toEqual([["Last, First", "value"]]);
+  });
+
+  it("retains ordinary tab-separated and single-column clipboard shapes", () => {
+    expect(parseDataGridClipboard("with,comma\t\r\nsingle\r\nthird\tlast\r\n")).toEqual([["with,comma", ""], ["single"], ["third", "last"]]);
+    expect(parseDataGridClipboard("first\rsecond\r\nthird\n")).toEqual([["first"], ["second"], ["third"]]);
+    expect(parseDataGridClipboard("")).toEqual([[""]]);
+  });
+
+  it("keeps ambiguous or malformed comma text on the ordinary clipboard path", () => {
+    expect(parseDataGridClipboard("Hello, world")).toEqual([["Hello, world"]]);
+    expect(parseDataGridClipboard("one,two\nthree\nfour,five")).toEqual([["one,two"], ["three"], ["four,five"]]);
+    expect(parseDataGridClipboard('one,two\n"unclosed,three')).toEqual([["one,two"], ['"unclosed,three']]);
+  });
+
+  it("preserves the typed internal matrix when clipboard text resembles CSV", () => {
+    const text = "first,value\nsecond,value";
+    rememberDataGridClipboardCopy(text, [
+      ["first,value", null],
+      ["second,value", ""],
+    ]);
+
+    expect(parseDataGridClipboard(text)).toEqual([
+      ["first,value", null],
+      ["second,value", ""],
+    ]);
+  });
+
   it("restores null values copied from the DBX grid", () => {
     rememberDataGridClipboardCopy("NULL\tNULL", [[null, "NULL"]]);
 

@@ -323,7 +323,7 @@ import { translateBackendError } from "@/i18n/backend-errors";
 import { useNavigationTargets } from "@/composables/useNavigationTargets";
 import { useDataGridExport, type MongoCopyUpdateTarget } from "@/composables/useDataGridExport";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
-import { eventTargetAllowsNativeClipboard, isPlainClipboardShortcut, readTextFromClipboard } from "@/lib/common/clipboard";
+import { eventTargetAllowsNativeClipboard, eventTargetUsesNativeClipboard, hasNativeClipboardSelection, isPlainClipboardShortcut, readTextFromClipboard } from "@/lib/common/clipboard";
 import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste } from "@/lib/dataGrid/dataGridClipboard";
 import { parseInsertStatementPaste } from "@/lib/dataGrid/dataGridInsertPaste";
 import { beginDataGridNativeSelectionBlock, finishDataGridNativeSelectionBlock } from "@/lib/dataGrid/dataGridNativeSelection";
@@ -4257,12 +4257,13 @@ const {
   commitEditAndMaybeAutoSave,
   commitEditFromBlur,
   applyCellValue,
+  applyCellValueToItem,
   stageCellReplacements,
   restoreCellValue,
   cancelEdit,
   onEditKeydown,
   addRows: addEditorRows,
-  appendPastedRowsToNewRow,
+  appendPastedRows,
   cloneRow: cloneEditorRow,
   showDeleteRowConfirm,
   requestDeleteRow,
@@ -8639,6 +8640,7 @@ function onTransposeCellMouseenter(rowIndex: number, actualColIdx: number) {
 function selectTransposeCell(rowIndex: number, actualColIdx: number, event: MouseEvent) {
   const visibleColIdx = visibleColumnIndexes.value.indexOf(actualColIdx);
   if (visibleColIdx < 0) return;
+  clearNativeTextSelection();
   clearRowSelection();
   invalidateContextMenuTarget();
   if (event.shiftKey || event.metaKey || event.ctrlKey) {
@@ -8719,6 +8721,18 @@ function clipboardShortcut(event: KeyboardEvent, key: string): boolean {
   return isPlainClipboardShortcut(event, key);
 }
 
+function copyGridSelection(event: Event) {
+  if (!hasCellSelection.value && !hasRowSelection.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void copyWithPreference(selectedCopyPreference.value, undefined, { fallbackToSmart: true });
+}
+
+function onGridCopy(event: ClipboardEvent) {
+  if (event.defaultPrevented || eventTargetUsesNativeClipboard(event) || hasNativeClipboardSelection()) return;
+  copyGridSelection(event);
+}
+
 async function pasteClipboardIntoSelection() {
   if (!props.editable) return;
   const operation = dataGridResultLifecycle.beginOperation();
@@ -8739,7 +8753,7 @@ function batchAppendPasteTargetRowId(): number | null {
 }
 
 function canAppendPastedRows(): boolean {
-  return !!props.editable && batchAppendPasteTargetRowId() !== null;
+  return canInsertRows.value && batchAppendPasteTargetRowId() !== null;
 }
 
 function batchAppendPasteError(reason: string): string {
@@ -8767,7 +8781,8 @@ function blankSelectionBatchAppendPasteTarget(pastedRows: readonly (readonly (st
 }
 
 function appendParsedRowsToBlankTarget(targetRowId: number, rows: readonly (readonly (string | null)[])[], columnIndexes: readonly number[], columnNames?: readonly string[] | null): boolean {
-  const result = appendPastedRowsToNewRow(targetRowId, rows, columnIndexes, columnNames);
+  if (!canInsertRows.value) return false;
+  const result = appendPastedRows(targetRowId, rows, columnIndexes, columnNames);
   if (!result.ok) {
     if (result.reason === "invalid-target" || result.reason === "target-not-empty") {
       batchAppendPasteRowId.value = null;
@@ -8802,10 +8817,10 @@ function pasteTextIntoGrid(text: string): boolean {
   }
   const cellTarget = blankSelectionBatchAppendPasteTarget(rows);
   if (cellTarget) return appendParsedRowsToBlankTarget(cellTarget.rowId, rows, cellTarget.columnIndexes);
-  return pasteRowsIntoSelection(rows);
+  return pasteRowsIntoSelection(rows, true);
 }
 
-function pasteRowsIntoSelection(rows: readonly (readonly (string | null)[])[]): boolean {
+function pasteRowsIntoSelection(rows: readonly (readonly (string | null)[])[], allowOverflow = false): boolean {
   const allowDraftSelectionValue = selectedRangeTargetsOnlyDraftRow();
 
   if (rows.length === 1 && rows[0]?.length === 1 && fillSelectionWithValue(rows[0][0])) {
@@ -8813,21 +8828,44 @@ function pasteRowsIntoSelection(rows: readonly (readonly (string | null)[])[]): 
     return true;
   }
 
-  const start = pasteStartCell();
+  const start = pasteStartCell(allowOverflow);
   if (!start) return false;
+  const columnIndexes = visibleColumnIndexes.value.slice(start.colIndex);
+  if (!columnIndexes.length) return false;
+
+  // Pasting can change row visibility. Keep the original targets and column mapping.
+  const targets = displayRowRefs.value.slice(start.rowIndex, start.rowIndex + rows.length).map(rowItemFromDisplayRef);
+  const firstTarget = targets[0];
+  const canAppend = allowOverflow && rows.length > 1 && !hasColumnSelection.value && canInsertRows.value && !isSaving.value && firstTarget?.sourceIndex !== undefined && canUpdateExistingRows.value && canEditRowItem(firstTarget);
+  if (canAppend && targets[targets.length - 1]?.isDraft) targets.pop();
+
   let applied = false;
-  for (const cell of planDataGridPaste(rows, displayRowCount.value - start.rowIndex, visibleColumns.value.length - start.colIndex)) {
-    const item = displayItemAt(start.rowIndex + cell.rowOffset);
-    if (!item) continue;
-    const visibleCol = start.colIndex + cell.columnOffset;
-    applied = applyVisibleSelectedCellValue(item, visibleCol, cell.value, allowDraftSelectionValue) || applied;
+  beginBatch();
+  try {
+    if (canAppend && rows.length > targets.length) {
+      const result = appendPastedRows(null, rows.slice(targets.length), columnIndexes);
+      if (!result.ok && result.reason !== "empty-paste") {
+        toast(batchAppendPasteError(result.reason), 5000);
+        return false;
+      }
+      applied = result.ok;
+    }
+    for (const { rowOffset, columnOffset, value } of planDataGridPaste(rows, targets.length, columnIndexes.length)) {
+      const item = targets[rowOffset];
+      const columnIndex = columnIndexes[columnOffset]!;
+      if (!item || !canApplyGridSelectionValue({ isDraft: !!item.isDraft, allowDraft: allowDraftSelectionValue }) || !canEditCellItem(item, columnIndex)) continue;
+      applyCellValueToItem(item, columnIndex, value);
+      applied = true;
+    }
+  } finally {
+    commitBatch();
   }
   if (applied) toast(t("grid.pasted"));
   return applied;
 }
 
 function onGridPaste(event: ClipboardEvent) {
-  const intent = claimDataGridPaste(event, props.editable, !!selectedRange.value || hasColumnSelection.value || canAppendPastedRows());
+  const intent = claimDataGridPaste(event, props.editable, pasteStartCell(true) !== null || canAppendPastedRows());
   if (intent === "native") return;
   if (intent === "block") return;
   const text = event.clipboardData?.getData("text/plain");
@@ -8835,12 +8873,18 @@ function onGridPaste(event: ClipboardEvent) {
   pasteTextIntoGrid(text);
 }
 
-function pasteStartCell() {
+function pasteStartCell(includeSelectedRow: boolean) {
   const start = selectedRangeStart();
   if (start) return start;
-  if (!hasColumnSelection.value) return null;
-  const firstCol = selectedVisibleColumnIndexes()[0];
-  return firstCol === undefined ? null : { rowIndex: 0, colIndex: firstCol };
+  if (hasColumnSelection.value) {
+    const firstCol = selectedVisibleColumnIndexes()[0];
+    return firstCol === undefined ? null : { rowIndex: 0, colIndex: firstCol };
+  }
+  if (!includeSelectedRow || selectedRowIds.value.size !== 1) return null;
+  const [rowId] = selectedRowIds.value;
+  const rowIndex = displayRowIndexById(rowId!);
+  const row = displayRowRefs.value[rowIndex];
+  return row && "sourceIndex" in row ? { rowIndex, colIndex: 0 } : null;
 }
 
 function selectedVisibleColumnIndexes(): number[] {
@@ -9902,9 +9946,7 @@ async function onGridKeydown(event: KeyboardEvent) {
     return;
   }
   if (clipboardShortcut(event, "c")) {
-    if (!hasCellSelection.value && !hasRowSelection.value) return;
-    event.preventDefault();
-    await copyWithPreference(selectedCopyPreference.value);
+    copyGridSelection(event);
     return;
   }
   if (clipboardShortcut(event, "a")) {
@@ -9920,7 +9962,7 @@ async function onGridKeydown(event: KeyboardEvent) {
     return;
   }
   if (clipboardShortcut(event, "v")) {
-    const intent = claimDataGridPaste(event, props.editable, !!selectedRange.value || hasColumnSelection.value || canAppendPastedRows());
+    const intent = claimDataGridPaste(event, props.editable, pasteStartCell(true) !== null || canAppendPastedRows());
     if (intent === "native") return;
     // A focused grid owns the shortcut even when read-only; otherwise the webview may paste into the previously focused SQL editor.
     if (intent === "block") return;
@@ -12726,6 +12768,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
     :style="gridStyle"
     tabindex="0"
     @keydown="onGridKeydown"
+    @copy="onGridCopy"
     @paste="onGridPaste"
     @focusin="onGridFocusIn"
   >

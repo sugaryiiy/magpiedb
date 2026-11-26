@@ -213,7 +213,7 @@ afterEach(() => {
   }
 });
 
-describe("DataGrid multi-row paste from a blank cell", () => {
+describe("DataGrid multi-row clipboard paste", () => {
   it("expands beyond pre-added blank rows when pasted rows exceed them", async () => {
     const { host } = mountGrid();
     await settle();
@@ -385,17 +385,89 @@ describe("DataGrid multi-row paste from a blank cell", () => {
     expect(visibleCellTexts(rows.at(-1)!)[2]).toBe("5");
   });
 
-  it("keeps existing rows on the ordinary bounded paste path", async () => {
-    const { host } = mountGrid();
+  it.each([
+    { format: "TSV", text: "first\tone\nsecond\ttwo\nthird\tthree\nfourth\tfour", firstValue: "first" },
+    { format: "CSV", text: '"first, field",one\r\nsecond,two\r\nthird,three\r\nfourth,four', firstValue: "first, field" },
+  ])("stages updates and appends overflow when pasting $format from an existing cell", async ({ text, firstValue }) => {
+    const result = defaultResult();
+    result.rows.push([2, null, "second seed", "second note"]);
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ result, hideNullColumns: true, customSaveHandler: { save, supportsInsert: true } });
+    await settle();
+
+    const [row] = displayRows(host);
+    await selectCell(visibleCells(row!)[1]!);
+    await paste(host, text);
+
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["1", firstValue, "one"],
+      ["2", "second", "two"],
+      ["NULL", "third", "three"],
+      ["NULL", "fourth", "four"],
+    ]);
+    expect(result.rows.map((row) => row[2])).toEqual(["seed-2", "second seed"]);
+    expect(save).not.toHaveBeenCalled();
+
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "s" }));
+    await settle();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    const changes = save.mock.calls[0]![0];
+    expect(changes.dirtyRows.get(0)?.get(2)).toBe(firstValue);
+    expect(changes.dirtyRows.get(1)?.get(2)).toBe("second");
+    expect(changes.newRows).toEqual([
+      [null, null, "third", "three"],
+      [null, null, "fourth", "four"],
+    ]);
+  });
+
+  it("pastes CSV into a blank new row and appends the remaining rows", async () => {
+    const { host } = mountGrid({ hideNullColumns: true });
+    await settle();
+    await addBlankRow(host);
+
+    const [row] = pendingRows(host);
+    await selectCell(visibleCells(row!)[1]!);
+    await paste(host, '"a, b",note one\nc,note two');
+
+    expect(pendingRows(host).map(visibleCellTexts)).toEqual([
+      ["NULL", "a, b", "note one"],
+      ["NULL", "c", "note two"],
+    ]);
+  });
+
+  it("starts at the first visible column for a row number and appends past the quick-entry placeholder", async () => {
+    const { host } = mountGrid({ quickEntry: true, hideNullColumns: true });
+    await settle();
+
+    const originalRows = displayRows(host);
+    const originalValues = originalRows.map(visibleCellTexts);
+    const [row, draft] = originalRows;
+    expect(draft?.classList.contains("data-grid-row--draft")).toBe(true);
+    await selectRowNumber(row!);
+    await paste(host, "11\ta\tb\n22\tc\td");
+
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["11", "a", "b"],
+      ["22", "c", "d"],
+    ]);
+
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "z" }));
+    await settle();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual(originalValues);
+  });
+
+  it("keeps updates but does not append when the save target cannot insert rows", async () => {
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ customSaveHandler: { save, supportsInsert: false } });
     await settle();
 
     const [row] = displayRows(host);
     await selectCell(visibleCells(row!)[2]!);
-    await paste(host, "first\nsecond");
+    await paste(host, "first\tone\nsecond\ttwo");
 
-    const rows = displayRows(host);
-    expect(rows).toHaveLength(1);
-    expect(visibleCellTexts(rows[0]!)[2]).toBe("first");
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "first", "one"]]);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("does not append from a multi-cell range", async () => {
@@ -517,7 +589,7 @@ describe("DataGrid multi-row paste from a blank cell", () => {
   });
 });
 
-describe("DataGrid INSERT statement paste into blank new rows", () => {
+describe("DataGrid INSERT statement paste", () => {
   it("fills a blank new row from a pasted INSERT statement aligned by column names", async () => {
     const { host } = mountGrid();
     await settle();
@@ -555,5 +627,16 @@ describe("DataGrid INSERT statement paste into blank new rows", () => {
     expect(visibleCellTexts(rows[0]!)[2]).toBe("a");
     expect(visibleCellTexts(rows[1]!)[0]).toBe("2");
     expect(visibleCellTexts(rows[1]!)[2]).toBe("b");
+  });
+
+  it("pastes parsed values without adding rows when the starting cell already exists", async () => {
+    const { host } = mountGrid();
+    await settle();
+
+    const [row] = displayRows(host);
+    await selectCell(visibleCells(row!)[2]!);
+    await paste(host, "INSERT INTO paste_target (c2, c3) VALUES ('first', 'one'), ('second', 'two');");
+
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "first", "one"]]);
   });
 });
