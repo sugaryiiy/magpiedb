@@ -54,7 +54,7 @@ function isFilterMode(value: unknown): value is DataGridContextFilterMode {
   return typeof value === "string" && FILTER_MODES.has(value as DataGridContextFilterMode);
 }
 
-function sanitizeRule(value: unknown): DataGridStructuredFilterRule | undefined {
+export function sanitizeDataGridStructuredFilterRule(value: unknown): DataGridStructuredFilterRule | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const rule = value as Partial<DataGridStructuredFilterRule>;
   if (typeof rule.id !== "string" || typeof rule.columnName !== "string") return undefined;
@@ -72,7 +72,7 @@ function sanitizeRule(value: unknown): DataGridStructuredFilterRule | undefined 
   };
 }
 
-function sanitizeServerColumnFilter(value: unknown): DataGridCachedServerColumnFilter | undefined {
+export function sanitizeDataGridServerColumnFilter(value: unknown): DataGridCachedServerColumnFilter | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const filter = value as Partial<DataGridCachedServerColumnFilter>;
   if (typeof filter.condition !== "string" || !Array.isArray(filter.keys) || !Array.isArray(filter.labels)) return undefined;
@@ -91,12 +91,12 @@ function sanitizeState(value: unknown): DataGridStructuredFilterCacheState | und
   const state = value as Partial<DataGridStructuredFilterCacheState>;
   if (typeof state.scopeKey !== "string" || typeof state.manualWhereInput !== "string" || typeof state.appliedWhereInput !== "string") return undefined;
   if (!Array.isArray(state.rules)) return undefined;
-  const rules = state.rules.map(sanitizeRule).filter((rule): rule is DataGridStructuredFilterRule => !!rule);
+  const rules = state.rules.map(sanitizeDataGridStructuredFilterRule).filter((rule): rule is DataGridStructuredFilterRule => !!rule);
   const serverColumnFilters: Record<number, DataGridCachedServerColumnFilter> = {};
   if (state.serverColumnFilters && typeof state.serverColumnFilters === "object" && !Array.isArray(state.serverColumnFilters)) {
     for (const [key, filter] of Object.entries(state.serverColumnFilters)) {
       if (!/^\d+$/.test(key)) continue;
-      const sanitized = sanitizeServerColumnFilter(filter);
+      const sanitized = sanitizeDataGridServerColumnFilter(filter);
       if (sanitized) serverColumnFilters[Number(key)] = sanitized;
     }
   }

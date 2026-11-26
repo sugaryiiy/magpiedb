@@ -156,6 +156,33 @@ describe("useDataGridActions", () => {
     mocks.listIndexes.mockResolvedValue([]);
   });
 
+  it("restores a saved view's local sort on the refreshed result by column name", async () => {
+    const tab = tableDataTab({ resultSortColumn: "id", resultSortColumnIndex: 0, resultSortDirection: "asc", resultSortMode: "database" });
+    mocks.tabs.push(tab);
+    mocks.executeTabSql.mockImplementationOnce(async (_tabId: string, sql: string) => {
+      expect(tab.resultSortColumn).toBeUndefined();
+      expect(mocks.sortTabResultLocally).not.toHaveBeenCalled();
+      tab.lastExecutedSql = sql;
+      tab.result = {
+        columns: ["email", "id"],
+        rows: [
+          ["a@example.com", 1],
+          ["b@example.com", 2],
+        ],
+        affected_rows: 0,
+        execution_time_ms: 1,
+      };
+      return true;
+    });
+    const actions = useDataGridActions(computed(() => tab));
+    const sql = "SELECT email, id FROM public.users";
+
+    await actions.onExecuteSql(tab.id, sql, { localSort: { column: "id", direction: "desc" } });
+
+    expect(mocks.executeTabSql).toHaveBeenCalledExactlyOnceWith(tab.id, sql, { preserveResultDuringExecution: true });
+    expect(mocks.sortTabResultLocally).toHaveBeenCalledExactlyOnceWith(tab.id, "id", 1, "desc");
+  });
+
   it("manual refresh starts cache deletion without waiting and builds SQL from fresh columns", async () => {
     const tab = tableDataTab();
     mocks.tabs.push(tab);

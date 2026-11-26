@@ -20,11 +20,13 @@ import { isDataTabMetadataLifecycleStale } from "@/lib/sidebar/dataTabOpenPolicy
 import { applyMongoFindSort } from "@/lib/mongo/mongoShellCommand";
 import { uuid } from "@/lib/common/utils";
 import { simpleDataGridOrderByReferencesMissingColumn, type DataGridSortMode } from "@/lib/dataGrid/dataGridSort";
+import type { DataGridSavedViewExecutionOptions } from "@/lib/dataGrid/dataGridSavedViewStorage";
 import type { DataGridReloadIntent } from "@/lib/dataGrid/dataGridToolbar";
 import { continuousQueryResultMaxRows } from "@/lib/dataGrid/queryResultRowLimit";
 import { queryResultBaseSql, queryResultExecutionSql } from "@/lib/tabs/tabPresentation";
 import { sqlExecutionTargetCapabilities } from "@/lib/database/sqlExecutionTargetCapabilities";
 import { usesAgentCursorForTableData } from "@/lib/database/databaseDriverManifest";
+import { isQueryExecutionErrorResult } from "@/lib/query/queryResultError";
 
 const DATA_TAB_METADATA_TTL_MS = TABLE_METADATA_CACHE_TTL_MS;
 
@@ -249,11 +251,27 @@ export function useDataGridActions(activeTab: ComputedRef<QueryTab | undefined>)
     return true;
   }
 
-  async function onExecuteSql(tabId: string, sql: string) {
+  async function onExecuteSql(tabId: string, sql: string, savedView?: DataGridSavedViewExecutionOptions) {
     const tab = resolveActionTab(tabId);
     if (!tab) return;
+    if (savedView) {
+      tab.resultSortColumn = undefined;
+      tab.resultSortColumnIndex = undefined;
+      tab.resultSortDirection = undefined;
+      tab.resultSortMode = undefined;
+    }
     queryStore.updateSql(tab.id, sql);
-    await queryStore.executeTabSql(tab.id, sql, { preserveResultDuringExecution: true });
+    const executed = await queryStore.executeTabSql(tab.id, sql, { preserveResultDuringExecution: true });
+    const localSort = savedView?.localSort;
+    const result = tab.result;
+    if (!localSort || !executed || !result || isQueryExecutionErrorResult(result) || resolveActionTab(tabId) !== tab || tab.lastExecutedSql !== sql || tab.isExecuting) return;
+    const columnIndex = result.columns.indexOf(localSort.column);
+    if (columnIndex < 0) return;
+    if (result.large_value_cells?.some((cell) => cell.column_index === columnIndex)) {
+      toast(t("grid.largeValueLocalSortUnavailable"), 5000);
+      return;
+    }
+    queryStore.sortTabResultLocally(tab.id, localSort.column, columnIndex, localSort.direction);
   }
 
   async function onReloadData(tabId: string | undefined, sql?: string, _searchText?: string, whereInput?: string, orderBy?: string, limit?: number, offset?: number, intent?: DataGridReloadIntent) {

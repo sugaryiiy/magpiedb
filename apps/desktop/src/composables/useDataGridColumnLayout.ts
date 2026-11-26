@@ -11,6 +11,7 @@ import {
   saveDataGridColumnLayout,
   saveDataGridColumnFrozenCount,
   saveTableDataGridColumnOrder,
+  type DataGridColumnLayout,
   type TableDataGridColumnOrderChangedDetail,
 } from "@/lib/dataGrid/dataGridColumnLayoutStorage";
 import { buildDataGridColumnLookupItems, filterDataGridColumnLookupItems, type DataGridColumnLookupItem } from "@/lib/dataGrid/dataGridColumnLookup";
@@ -200,6 +201,22 @@ export function useDataGridColumnLayoutState(options: {
 
   function currentManualHiddenColumnKeys() {
     return hiddenColumnKeysForIndexes(hiddenColumnIndexes.value, autoHiddenNullColumnIndexes.value, toValue(options.columnOrderKeys), toValue(options.displayableColumnIndexes));
+  }
+
+  function captureColumnLayout(): DataGridColumnLayout {
+    return { orderKeys: [...persistedColumnOrderKeys.value], hiddenKeys: currentManualHiddenColumnKeys() };
+  }
+
+  function applyColumnLayout(layout: DataGridColumnLayout) {
+    flushPersistColumnLayout();
+    persistedColumnOrderKeys.value = [...layout.orderKeys];
+    persistedHiddenColumnKeys.value = [...layout.hiddenKeys];
+    if (columnOrderSnapshotBeforeFreeze.value) {
+      columnOrderSnapshotBeforeFreeze.value = [...layout.orderKeys];
+      setFrozenColumnCount(frozenColumnCount.value);
+    }
+    resetColumnVisibility();
+    if (options.onRefreshMetrics) nextTick(options.onRefreshMetrics);
   }
 
   function persistHiddenColumnKeys() {
@@ -469,6 +486,8 @@ export function useDataGridColumnLayoutState(options: {
     showAllColumns,
     invertColumnVisibility,
     showColumn,
+    captureColumnLayout,
+    applyColumnLayout,
     persistColumnOrder,
     moveDisplayableColumn,
     resetColumnOrder,

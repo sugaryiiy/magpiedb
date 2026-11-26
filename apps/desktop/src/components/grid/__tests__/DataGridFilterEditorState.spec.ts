@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { createApp, defineComponent, h, markRaw, nextTick, type App, type PropType } from "vue";
+import { createApp, defineComponent, h, markRaw, nextTick, ref, type App, type PropType } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -10,7 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { clearDataGridStructuredFilterStates } from "@/lib/dataGrid/dataGridFilterBuilderPersistence";
 
 const backendMocks = vi.hoisted(() => ({
-  buildTableSelectSql: vi.fn(async ({ tableName, whereInput }: { tableName: string; whereInput?: string }) => `SELECT * FROM ${tableName}${whereInput ? ` WHERE ${whereInput}` : ""}`),
+  buildTableSelectSql: vi.fn(async ({ tableName, whereInput, orderBy }: { tableName: string; whereInput?: string; orderBy?: string }) => `SELECT * FROM ${tableName}${whereInput ? ` WHERE ${whereInput}` : ""}${orderBy ? ` ORDER BY ${orderBy}` : ""}`),
   loadEditorSettings: vi.fn().mockResolvedValue({}),
   saveEditorSettings: vi.fn().mockResolvedValue(undefined),
 }));
@@ -96,7 +96,7 @@ function applyButton(host: HTMLElement, view: DataGridFilterEditorView): HTMLBut
   return button;
 }
 
-function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean) {
+function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean, overrides: Partial<InstanceType<typeof DataGrid>["$props"]> = {}) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const settingsStore = useSettingsStore();
@@ -112,6 +112,7 @@ function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean) {
     execution_time_ms: 0,
   });
   const onExecuteSql = vi.fn().mockResolvedValue(undefined);
+  const grid = ref<InstanceType<typeof DataGrid>>();
   const host = document.createElement("div");
   document.body.append(host);
   const Root = defineComponent({
@@ -123,6 +124,7 @@ function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean) {
           {
             default: () =>
               h(DataGrid, {
+                ref: grid,
                 result,
                 databaseType: "mysql",
                 context: "table-data",
@@ -132,6 +134,7 @@ function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean) {
                   primaryKeys: ["id"],
                 },
                 onExecuteSql,
+                ...overrides,
               }),
           },
         );
@@ -142,7 +145,7 @@ function mountGrid(view: DataGridFilterEditorView, keepExpanded: boolean) {
   app.use(i18n);
   app.mount(host);
   mountedApps.push({ app, host });
-  return { host, onExecuteSql };
+  return { host, onExecuteSql, grid };
 }
 
 async function settle() {
@@ -230,5 +233,103 @@ describe("DataGrid quick filter editor state", () => {
     apply.click();
     await vi.waitFor(() => expect(onExecuteSql).toHaveBeenCalledOnce());
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+function savedViewControl(root: ParentNode, selector: string) {
+  const control = root.querySelector<HTMLElement>(selector);
+  if (!control) throw new Error(`Saved view control not found: ${selector}`);
+  return control;
+}
+
+async function openSavedViews(host: HTMLElement) {
+  savedViewControl(host, "[data-grid-saved-views]").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await settle();
+}
+
+function conditionEditor(host: HTMLElement, condition: "WHERE" | "ORDER BY") {
+  const input = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${condition}"]`);
+  if (!input) throw new Error(`Condition editor not found: ${condition}`);
+  return input;
+}
+
+function enterValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("DataGrid saved views", () => {
+  it("restores a named view's filter, order, and visible columns with one query", async () => {
+    const { host, onExecuteSql, grid } = mountGrid("text", false, {
+      connectionId: "saved-view-test-connection",
+      database: "view_test_db",
+      editable: true,
+      tableMeta: {
+        database: "view_test_db",
+        schema: "main",
+        tableName: "saved_view_items",
+        columns: [
+          { name: "id", data_type: "int" },
+          { name: "status", data_type: "text" },
+          { name: "note", data_type: "text" },
+        ],
+        primaryKeys: ["id"],
+      },
+      result: markRaw<QueryResult>({ columns: ["id", "status", "note"], rows: [[1, "failed", "timeout"]], affected_rows: 0, execution_time_ms: 0 }),
+    });
+    await settle();
+
+    const where = conditionEditor(host, "WHERE");
+    const orderBy = conditionEditor(host, "ORDER BY");
+    enterValue(where, "status = 'failed'");
+    enterValue(orderBy, "id DESC");
+    await settle();
+    orderBy.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(onExecuteSql).toHaveBeenCalledOnce());
+
+    grid.value!.toggleColumnVisibility(1);
+    grid.value!.moveDisplayableColumn(2, 0);
+    await settle();
+    expect(grid.value!.orderedColumnLayoutOptions.filter((column) => column.visible).map((column) => column.column)).toEqual(["note", "id"]);
+
+    await openSavedViews(host);
+    savedViewControl(document, "[data-grid-saved-view-create]").click();
+    await settle();
+    const name = document.querySelector<HTMLInputElement>("[data-grid-saved-view-name]");
+    if (!name) throw new Error("Saved view name input not found");
+    enterValue(name, "Failed items");
+    await settle();
+    savedViewControl(document, "[data-grid-saved-view-confirm]").click();
+    await settle();
+
+    enterValue(where, "id > 0");
+    enterValue(orderBy, "status ASC");
+    grid.value!.showAllColumns();
+    grid.value!.resetColumnOrder();
+    await settle();
+    expect(grid.value!.orderedColumnLayoutOptions.filter((column) => column.visible).map((column) => column.column)).toEqual(["id", "status", "note"]);
+    onExecuteSql.mockClear();
+
+    await openSavedViews(host);
+    const savedView = savedViewControl(document, "[data-grid-saved-view-apply]");
+    expect(savedView.textContent).toContain("Failed items");
+    savedView.click();
+
+    await vi.waitFor(() => expect(onExecuteSql).toHaveBeenCalledOnce());
+    expect(onExecuteSql.mock.calls[0]?.[0]).toBe("SELECT * FROM saved_view_items WHERE status = 'failed' ORDER BY id DESC");
+    await settle();
+    expect(where.value).toBe("status = 'failed'");
+    expect(orderBy.value).toBe("id DESC");
+    expect(grid.value!.orderedColumnLayoutOptions.filter((column) => column.visible).map((column) => column.column)).toEqual(["note", "id"]);
+
+    savedViewControl(host, '[data-toolbar-action="addRow"]').click();
+    await settle();
+    expect(host.textContent).toContain(i18n.global.t("grid.pendingChanges", { count: 1 }));
+    onExecuteSql.mockClear();
+    await openSavedViews(host);
+    savedViewControl(document, "[data-grid-saved-view-apply]").click();
+    await settle();
+    expect(onExecuteSql).not.toHaveBeenCalled();
+    expect(host.textContent).toContain(i18n.global.t("grid.pendingChanges", { count: 1 }));
   });
 });

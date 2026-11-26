@@ -2,6 +2,7 @@ import type { ConnectionConfig, ObjectBrowserFilter, ObjectBrowserViewport, Quer
 import type { NavigationTarget } from "@/composables/useNavigationTargets";
 import type { DataGridReloadIntent } from "@/lib/dataGrid/dataGridToolbar";
 import type { DataGridSortMode } from "@/lib/dataGrid/dataGridSort";
+import type { DataGridSavedViewExecutionOptions } from "@/lib/dataGrid/dataGridSavedViewStorage";
 import type { SqlObjectNavigationTarget } from "@/lib/sql/sqlNavigation";
 import type { SqlExecutionOverride, SqlExecutionSnapshot } from "@/lib/sql/sqlExecutionTarget";
 import type { AiConversationBinding } from "@/lib/ai/aiConversationBinding";
@@ -98,7 +99,7 @@ export interface ContentAreaSurfaceEmits {
   reload: [tabId: string, sql?: string, searchText?: string, whereInput?: string, orderBy?: string, limit?: number, offset?: number, intent?: DataGridReloadIntent];
   paginate: [tabId: string, offset: number, limit: number, whereInput?: string, orderBy?: string, appendResult?: boolean];
   sort: [tabId: string, column: string, columnIndex: number, direction: "asc" | "desc" | null, whereInput?: string, mode?: DataGridSortMode, effectiveOrderBy?: string];
-  executeSql: [tabId: string, sql: string];
+  executeSql: [tabId: string, sql: string, savedView?: DataGridSavedViewExecutionOptions];
   clickTable: [tabId: string, target: SqlObjectNavigationTarget];
   viewTableData: [tabId: string, target: SqlObjectNavigationTarget];
   viewTableDdl: [tabId: string, target: SqlObjectNavigationTarget];

@@ -474,6 +474,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
   function touchPendingChanges() {
     // Save errors describe the previous pending snapshot; edits, undo/redo, and rollback make them stale.
     saveError.value = "";
+    if (!hasPendingChanges.value) manualSaveRequired.value = false;
     pendingChangesVersion.value++;
   }
 
@@ -684,6 +685,7 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
   interface ApplyCellValueOptions {
     preserveEmptyString?: boolean;
     emptyStringAsNull?: boolean;
+    requireManualSave?: boolean;
   }
 
   function coerceCellValue(value: string, oldValue: CellValue | undefined, columnIndex: number, options: ApplyCellValueOptions = {}): CellValue {
@@ -1070,6 +1072,8 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
       if (rowChanges?.size === 0) dirtyRows.value.delete(item.sourceIndex);
       if (hasPendingCellChange) markBatchMutated();
     }
+    // Capture the undo snapshot before changing the save policy.
+    if (options.requireManualSave) manualSaveRequired.value = true;
     if (!isBatching) {
       dirtyRows.value = new Map(dirtyRows.value);
       touchPendingChanges();
@@ -1090,18 +1094,13 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
         const data = rowDataWithChanges(row, rowId);
         if (typeof data[col] !== "string" || data[col] !== sourceValue || value === previousValue) continue;
         const item: RowItem = { id: rowId, sourceIndex: rowId, data, isNew: false, isDeleted: false, isDirtyCol: [], status: "clean" };
-        applyCellValueToItem(item, col, value, { preserveEmptyString: true });
+        applyCellValueToItem(item, col, value, { preserveEmptyString: true, requireManualSave: true });
         const currentValue = rowDataWithChanges(row, rowId)[col];
-        if (currentValue !== previousValue) {
-          changed++;
-          // Set after the first undo snapshot, so undo restores the prior policy.
-          manualSaveRequired.value = true;
-        }
+        if (currentValue !== previousValue) changed++;
       }
       return changed;
     } finally {
       commitBatch();
-      if (!hasPendingChanges.value) manualSaveRequired.value = false;
     }
   }
 

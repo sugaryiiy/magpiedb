@@ -102,6 +102,7 @@ import TemporalCellEditor from "@/components/grid/TemporalCellEditor.vue";
 import EnumCellEditor from "@/components/grid/EnumCellEditor.vue";
 import DataGridReadonlyTextSelection from "@/components/grid/DataGridReadonlyTextSelection.vue";
 import GridSnapshotDialog from "@/components/grid/GridSnapshotDialog.vue";
+import DataGridSavedViews from "@/components/grid/DataGridSavedViews.vue";
 import type { QueryResult, ColumnInfo, ConstraintInfo, DatabaseType, ForeignKeyInfo, IndexInfo, ObjectStatistics, PgTablePartitioning, TriggerInfo, TableInfoTab, QueryResultSourceColumnRef, QueryPageJumpProgress } from "@/types/database";
 import { isQueryExecutionErrorResult } from "@/lib/query/queryResultError";
 import { shouldNavigateFromTableInfoColumnClick } from "@/lib/table/tableInfoColumnNavigation";
@@ -131,6 +132,7 @@ import {
   isSalesforceExistingRowReadonlyColumn,
   isSalesforceNewRowReadonlyColumn,
   isTdengineExistingRowReadonlyColumn,
+  physicalTablePrimaryKeys,
   shouldIncludeSyntheticRowId,
 } from "@/lib/table/tableEditing";
 import { buildDataGridConditionalUpdateSql, buildDataGridContextFilterCondition, buildDataGridCountSql, buildHiveTablePropertiesSql, type DataGridContextFilterMode } from "@/lib/dataGrid/dataGridSql";
@@ -236,7 +238,7 @@ import {
   type DataGridInexactTotalRowCountMode,
 } from "@/lib/dataGrid/dataGridPagination";
 import { dataGridCountQueryOptions } from "@/lib/dataGrid/dataGridQueryOptions";
-import { tableDataLargeValuePreviewOptions } from "@/lib/dataGrid/dataGridLargeValues";
+import { largeValueCellKey, largeValueCellMap, tableDataLargeValuePreviewOptions } from "@/lib/dataGrid/dataGridLargeValues";
 import {
   dataGridBottomScrollTop,
   dataGridInfiniteScrollAppendCompletion,
@@ -326,7 +328,8 @@ import { useNavigationTargets } from "@/composables/useNavigationTargets";
 import { useDataGridExport, type MongoCopyUpdateTarget } from "@/composables/useDataGridExport";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
 import { eventTargetAllowsNativeClipboard, eventTargetUsesNativeClipboard, hasNativeClipboardSelection, isPlainClipboardShortcut, readTextFromClipboard } from "@/lib/common/clipboard";
-import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, DataGridPasteParseError, isInternalDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste, type DataGridPasteFormat } from "@/lib/dataGrid/dataGridClipboard";
+import { claimDataGridPaste, claimDataGridSelectAll, clearDataGridClipboardCopy, DataGridPasteParseError, isInternalDataGridClipboardCopy, parseDataGridClipboard, planDataGridPaste, type DataGridPasteFormat, type DataGridPasteMode } from "@/lib/dataGrid/dataGridClipboard";
+import { matchDataGridPasteRowsByKey, type DataGridKeyPasteColumn, type DataGridKeyPastePreview } from "@/lib/dataGrid/dataGridKeyPaste";
 import { parseInsertStatementPaste } from "@/lib/dataGrid/dataGridInsertPaste";
 import { beginDataGridNativeSelectionBlock, finishDataGridNativeSelectionBlock } from "@/lib/dataGrid/dataGridNativeSelection";
 import { DATA_GRID_COPY_EXTRACTOR_DESCRIPTORS, DATA_GRID_COPY_EXTRACTOR_IDS, DATA_GRID_DEFAULT_COPY_PREFERENCES, extractorUnavailableForDatabase, type DataGridCopyExtractorId, type DataGridCopyPreference } from "@/lib/dataGrid/dataGridCopyExtractor";
@@ -393,6 +396,7 @@ import { isGoBackend, goClickHouseGridExportActions, supportsBackendTableEditing
 import { supportsTableStructureEditing } from "@/lib/database/databaseCapabilities";
 import { rememberDataGridConditionHistory } from "@/lib/dataGrid/dataGridConditionHistory";
 import { restoreDataGridLocalColumnFilters, type DataGridLocalFilterOption } from "@/lib/dataGrid/dataGridLocalColumnFilterState";
+import { dataGridSavedViewScopeKey, useDataGridSavedViews, type DataGridSavedViewExecutionOptions, type DataGridSavedViewSnapshot } from "@/lib/dataGrid/dataGridSavedViewStorage";
 import { effectiveDatabaseTypeForConnection, gaussdbCountQueryDopHint } from "@/lib/database/jdbcDialect";
 import { mongoCollectionSupportsIndexes, supportsMongoIndexMutations } from "@/lib/mongo/mongoCapabilities";
 import { isProtectedMongoIndex, mongoDropAllIndexesPreview, mongoDropIndexFailureCount, mongoDropIndexPreview } from "@/lib/sidebar/mongoCollectionMutation";
@@ -525,6 +529,7 @@ interface DataGridProps {
     tableType?: string;
     columns: ColumnInfo[];
     primaryKeys: string[];
+    physicalPrimaryKeys?: string[];
   };
   tableInfoTab?: TableInfoTab;
   autoShowTableInfo?: boolean;
@@ -572,7 +577,7 @@ interface DataGridProps {
   localColumnFilterColumns?: string[];
   exportSql?: string;
   pageSql?: string;
-  onExecuteSql?: (sql: string) => Promise<void>;
+  onExecuteSql?: (sql: string, savedView?: DataGridSavedViewExecutionOptions) => Promise<void>;
   fullExportResult?: (onProgress?: (info: { rowsExported: number; totalRows: number | null }) => void) => Promise<QueryResult | undefined>;
   queryResultExportRequest?: (options: {
     exportId: string;
@@ -793,6 +798,15 @@ const isResultsContext = computed(() => props.context === "results");
 const canShowWhereSearch = computed(() => !!props.onExecuteSql && !isResultsContext.value && resolvedDatabaseType.value !== "victoriametrics" && resolvedDatabaseType.value !== "nebula");
 const canUseWhereSearch = computed(() => !!props.tableMeta && canShowWhereSearch.value);
 const canUseServerColumnFilter = computed(() => canUseWhereSearch.value && !!props.connectionId && !!props.tableMeta);
+const savedViewScope = computed(() => {
+  const table = props.tableMeta;
+  if (props.context !== "table-data" || !canUseWhereSearch.value || usesMongoDocumentGridValues.value || !props.connectionId || !table?.tableName) return null;
+  return { connectionId: props.connectionId, database: table.database ?? props.database, catalog: table.catalog, schema: table.schema ?? props.schema, table: table.tableName };
+});
+const savedViewScopeKey = computed(() => (savedViewScope.value ? dataGridSavedViewScopeKey(savedViewScope.value) : ""));
+const savedViews = useDataGridSavedViews(savedViewScope);
+const activeSavedViewId = ref<string | null>(null);
+watch(savedViewScopeKey, () => (activeSavedViewId.value = null));
 const tableStructureCapabilities = computed(() => getTableStructureCapabilities(resolvedDatabaseType.value, resolvedConnectionConfig.value?.db_type));
 
 const columnCommentMap = computed(() => {
@@ -2275,6 +2289,8 @@ const {
   showAllColumns: showAllColumnsInLayout,
   invertColumnVisibility,
   showColumn,
+  captureColumnLayout,
+  applyColumnLayout,
   persistColumnOrder,
   moveDisplayableColumn: moveDisplayableColumnInLayout,
   resetColumnOrder: resetColumnOrderInLayout,
@@ -3654,7 +3670,7 @@ function syncOrderByInputWithSort(column: string | null, direction: "asc" | "des
 watch(
   () => [props.sortColumn, props.sortColumnIndex, props.sortDirection, props.sortMode] as const,
   ([column, columnIndex, direction, mode], previous) => {
-    const previousOrderWasControlled = previous?.[3] === "database" && simpleDataGridOrderByMatchesSort(orderByInput.value, previous[0], previous[2]);
+    const previousOrderWasControlled = previous?.[3] === "database" && sortCol.value === previous[0] && simpleDataGridOrderByMatchesSort(orderByInput.value, previous[0], previous[2]);
     const isControlledSort = !!column && !!direction;
     setSort(column && direction ? column : null, typeof columnIndex === "number" && direction ? columnIndex : null, direction ?? "asc", mode ?? "database");
     if (isControlledSort && sortMode.value === "database") {
@@ -4821,6 +4837,10 @@ function insertRows(count: number, position: "above" | "below" | "end") {
 }
 
 function handleAddRowMenuSelect(value: string) {
+  if (value === "paste-special") {
+    openSpecialPaste("append");
+    return;
+  }
   if (value === "insert-multiple") {
     insertRowsDialogOpen.value = true;
     return;
@@ -4846,6 +4866,7 @@ const addRowToolbarCapability = computed<DataGridToolbarAddRowCapability>(() => 
   visible: canInsertRows.value,
   items: [
     { value: "insert-multiple", label: t("grid.insertMultipleRows") },
+    { value: "paste-special", label: t("grid.pasteSpecial") },
     {
       value: "position-above",
       label: t("grid.insertPositionAbove"),
@@ -6796,26 +6817,7 @@ async function applyOrderBySearch(_value?: string, structuredOrderByOverride?: s
   try {
     const tableMeta = await waitForTableMeta();
     if (!tableMeta) return false;
-    const sql = await buildTableSelectSql({
-      databaseType: resolvedDatabaseType.value,
-      driverProfile: props.connectionId ? connectionStore.getConfig(props.connectionId)?.driver_profile : undefined,
-      serverVersion: props.connectionId ? connectionStore.getConfig(props.connectionId)?.database_info?.productVersion : undefined,
-      identifierQuote: connectionStore.connectionIdentifierQuote?.(props.connectionId),
-      catalog: tableMeta.catalog,
-      database: tableMeta.database,
-      schema: tableMeta.schema,
-      tableName: tableMeta.tableName,
-      tableType: tableMeta.tableType,
-      columns: tableMeta.columns.map((column) => column.name),
-      includeDatabaseName: settingsStore.editorSettings.generateSqlIncludeDatabaseName,
-      primaryKeys: tableMeta.primaryKeys,
-      ...tableDataLargeValuePreviewOptions(resolvedDatabaseType.value, tableMeta.columns, tableMeta.primaryKeys, pageSize.value),
-      orderBy: orderByClause,
-      injectDefaultTimeSeriesWhere: true,
-      limit: pageSize.value,
-      whereInput: currentWhereInput(),
-      includeRowId: shouldIncludeSyntheticRowId(resolvedDatabaseType.value, tableMeta.primaryKeys, tableMeta.tableType),
-    });
+    const sql = await buildConditionTableSelectSql(tableMeta, currentWhereInput(), orderByClause);
     markConditionInputsApplied();
     await props.onExecuteSql(sql);
     if (structuredOrderByOverride !== undefined && sortScopeKey === sortBuilderScopeKey.value && sortCacheKey === structuredFilterCacheKey.value) sortBuilder.markApplied(structuredOrderByOverride);
@@ -6826,6 +6828,29 @@ async function applyOrderBySearch(_value?: string, structuredOrderByOverride?: s
   } finally {
     isApplyingWhere.value = false;
   }
+}
+
+function buildConditionTableSelectSql(tableMeta: DataGridTableMeta, whereInput: string | undefined, orderBy: string | undefined) {
+  return buildTableSelectSql({
+    databaseType: resolvedDatabaseType.value,
+    driverProfile: resolvedConnectionConfig.value?.driver_profile,
+    serverVersion: resolvedConnectionConfig.value?.database_info?.productVersion,
+    identifierQuote: connectionStore.connectionIdentifierQuote?.(props.connectionId),
+    catalog: tableMeta.catalog,
+    database: tableMeta.database,
+    schema: tableMeta.schema,
+    tableName: tableMeta.tableName,
+    tableType: tableMeta.tableType,
+    columns: tableMeta.columns.map((column) => column.name),
+    includeDatabaseName: settingsStore.editorSettings.generateSqlIncludeDatabaseName,
+    primaryKeys: tableMeta.primaryKeys,
+    ...tableDataLargeValuePreviewOptions(resolvedDatabaseType.value, tableMeta.columns, tableMeta.primaryKeys, pageSize.value),
+    orderBy,
+    limit: pageSize.value,
+    injectDefaultTimeSeriesWhere: true,
+    whereInput,
+    includeRowId: shouldIncludeSyntheticRowId(resolvedDatabaseType.value, tableMeta.primaryKeys, tableMeta.tableType),
+  });
 }
 
 async function applyWhereFilter() {
@@ -6839,30 +6864,125 @@ async function applyWhereFilter() {
   try {
     const tableMeta = await waitForTableMeta();
     if (!tableMeta) return;
-    const sql = await buildTableSelectSql({
-      databaseType: resolvedDatabaseType.value,
-      driverProfile: props.connectionId ? connectionStore.getConfig(props.connectionId)?.driver_profile : undefined,
-      serverVersion: props.connectionId ? connectionStore.getConfig(props.connectionId)?.database_info?.productVersion : undefined,
-      identifierQuote: connectionStore.connectionIdentifierQuote?.(props.connectionId),
-      catalog: tableMeta.catalog,
-      database: tableMeta.database,
-      schema: tableMeta.schema,
-      tableName: tableMeta.tableName,
-      tableType: tableMeta.tableType,
-      columns: tableMeta.columns.map((column) => column.name),
-      includeDatabaseName: settingsStore.editorSettings.generateSqlIncludeDatabaseName,
-      primaryKeys: tableMeta.primaryKeys,
-      ...tableDataLargeValuePreviewOptions(resolvedDatabaseType.value, tableMeta.columns, tableMeta.primaryKeys, pageSize.value),
-      orderBy: effectiveOrderBy(),
-      limit: pageSize.value,
-      injectDefaultTimeSeriesWhere: true,
-      whereInput,
-      includeRowId: shouldIncludeSyntheticRowId(resolvedDatabaseType.value, tableMeta.primaryKeys, tableMeta.tableType),
-    });
+    const sql = await buildConditionTableSelectSql(tableMeta, whereInput, effectiveOrderBy());
     markConditionInputsApplied();
     await props.onExecuteSql(sql);
   } catch (e: any) {
     queryControlError.value = String(e?.message || e);
+  } finally {
+    isApplyingWhere.value = false;
+  }
+}
+
+const savedViewControlsDisabled = computed(() => props.loading || isApplyingWhere.value || isSaving.value || isConditionalUpdateActive.value || !structuredFilterHydrationReady.value);
+
+function captureSavedView(): DataGridSavedViewSnapshot {
+  const keys = columnOrderKeys.value;
+  const sortColumnKey = sortMode.value === "local" && sortColIndex.value !== null ? keys[sortColIndex.value] : undefined;
+  return {
+    where: whereFilterInput.value,
+    appliedWhere: appliedStructuredWhereInput.value,
+    filterRules: cloneDataGridStructuredFilterRules(structuredFilterRules.value),
+    serverColumnFilters: Object.fromEntries(Object.entries(serverColumnFilters.value).flatMap(([index, filter]) => (keys[Number(index)] ? [[keys[Number(index)]!, structuredClone(toRaw(filter))]] : []))),
+    localColumnFilters: Object.fromEntries(Object.entries(localColumnFilters.value).flatMap(([index, values]) => (keys[Number(index)] ? [[keys[Number(index)]!, [...values]]] : []))),
+    orderBy: orderByInput.value,
+    appliedOrderBy: appliedStructuredOrderByInput.value,
+    sortRules: structuredSortRules.value.map((rule) => ({ ...rule })),
+    localSort: sortColumnKey ? { columnKey: sortColumnKey, direction: sortDir.value } : undefined,
+    columns: captureColumnLayout(),
+  };
+}
+
+function createSavedView(name: string) {
+  if (savedViewControlsDisabled.value) return;
+  const view = savedViews.create(name, captureSavedView());
+  if (view) activeSavedViewId.value = view.id;
+  else toast(t("grid.savedViews.saveFailed"));
+}
+
+function updateSavedView(id: string) {
+  if (!savedViewControlsDisabled.value && !savedViews.update(id, captureSavedView())) toast(t("grid.savedViews.saveFailed"));
+}
+
+function renameSavedView(id: string, name: string) {
+  if (!savedViews.rename(id, name)) toast(t("grid.savedViews.saveFailed"));
+}
+
+function removeSavedView(id: string) {
+  if (!savedViews.remove(id)) toast(t("grid.savedViews.saveFailed"));
+  else if (activeSavedViewId.value === id) activeSavedViewId.value = null;
+}
+
+async function applySavedView(id: string) {
+  const view = savedViews.views.value.find((candidate) => candidate.id === id);
+  const table = props.tableMeta;
+  if (!view || !table || !props.onExecuteSql || savedViewControlsDisabled.value) return;
+  if (hasPendingChanges.value || hasPendingDataEditorDraft.value) {
+    toast(t("grid.savedViews.pendingEdits"));
+    return;
+  }
+
+  const { snapshot } = view;
+  const keys = columnOrderKeys.value;
+  const indexesByKey = new Map(keys.map((key, index) => [key, index]));
+  const columns = new Set(filterBuilderColumnOptions.value);
+  const filterRules = snapshot.filterRules ?? [];
+  const sortRules = snapshot.sortRules ?? [];
+  const serverFilters = Object.entries(snapshot.serverColumnFilters ?? {});
+  const localFilters = Object.entries(snapshot.localColumnFilters ?? {});
+  const localSortIndex = snapshot.localSort ? indexesByKey.get(snapshot.localSort.columnKey) : undefined;
+  if (
+    filterRules.some((rule) => !rule.disabled && rule.columnName && !columns.has(rule.columnName)) ||
+    sortRules.some((rule) => !rule.disabled && rule.columnName && !columns.has(rule.columnName)) ||
+    serverFilters.some(([key]) => !indexesByKey.has(key)) ||
+    localFilters.some(([key]) => !indexesByKey.has(key)) ||
+    (snapshot.localSort && localSortIndex === undefined) ||
+    simpleDataGridOrderByReferencesMissingColumn(
+      snapshot.orderBy,
+      table.columns.map((column) => column.name),
+    )
+  ) {
+    toast(t("grid.savedViews.missingColumns"));
+    return;
+  }
+
+  const scope = savedViewScopeKey.value;
+  const version = dataGridResultLifecycle.beginOperation();
+  const revision = conditionInputRevision.value;
+  const where = combineWhereInputs(snapshot.where, snapshot.appliedWhere);
+  const orderBy = combineDataGridOrderByInputs(snapshot.orderBy, snapshot.appliedOrderBy);
+  const localSortColumn = localSortIndex === undefined ? undefined : props.result.columns[localSortIndex];
+  isApplyingWhere.value = true;
+  queryControlError.value = "";
+  try {
+    const sql = await buildConditionTableSelectSql(table, where, orderBy);
+    if (!dataGridResultLifecycle.isCurrent(version) || scope !== savedViewScopeKey.value || revision !== conditionInputRevision.value || props.loading) return;
+    if (hasPendingChanges.value || hasPendingDataEditorDraft.value || isSaving.value || isConditionalUpdateActive.value) {
+      toast(t("grid.savedViews.pendingEdits"));
+      return;
+    }
+    resetInfiniteScrollState();
+    closeLocalFilter();
+    closeFilterValueSuggestions();
+    clearSort();
+    whereFilterInput.value = snapshot.where;
+    appliedStructuredWhereInput.value = snapshot.appliedWhere ?? "";
+    structuredFilterRules.value = cloneDataGridStructuredFilterRules(filterRules.filter((rule) => !rule.columnName || columns.has(rule.columnName)));
+    serverColumnFilters.value = Object.fromEntries(serverFilters.map(([key, filter]) => [indexesByKey.get(key)!, structuredClone(filter)]));
+    localColumnFilters.value = Object.fromEntries(localFilters.map(([key, values]) => [indexesByKey.get(key)!, new Set(values)]));
+    orderByInput.value = snapshot.orderBy;
+    structuredSortRules.value = sortRules.filter((rule) => !rule.columnName || columns.has(rule.columnName)).map((rule) => ({ ...rule }));
+    sortBuilder.markApplied(snapshot.appliedOrderBy ?? "");
+    applyColumnOrderChange(() => applyColumnLayout(snapshot.columns));
+    persistStructuredFilterState();
+    emit("update:whereInput", where ?? "");
+    emit("update:orderByInput", snapshot.orderBy);
+    emit("update:structuredOrderByInput", snapshot.appliedOrderBy ?? "");
+    markConditionInputsApplied();
+    await props.onExecuteSql(sql, { localSort: snapshot.localSort && localSortColumn ? { column: localSortColumn, direction: snapshot.localSort.direction } : undefined });
+    if (scope === savedViewScopeKey.value) activeSavedViewId.value = id;
+  } catch (error) {
+    queryControlError.value = error instanceof Error ? error.message : String(error);
   } finally {
     isApplyingWhere.value = false;
   }
@@ -8737,12 +8857,12 @@ function onGridCopy(event: ClipboardEvent) {
   copyGridSelection(event);
 }
 
-async function pasteClipboardIntoSelection(forcePreview = false) {
+async function pasteClipboardIntoSelection(previewMode?: DataGridPasteMode) {
   if (!props.editable) return;
   const context = captureGridPasteContext();
   const text = await readTextFromClipboard();
   if (!isGridPasteContextCurrent(context)) return;
-  pasteTextIntoGrid(text, forcePreview);
+  pasteTextIntoGrid(text, previewMode);
 }
 
 function batchAppendPasteTargetRowId(): number | null {
@@ -8796,9 +8916,9 @@ function appendParsedRowsToBlankTarget(targetRowId: number, rows: readonly (read
   return true;
 }
 
-function pasteTextIntoGrid(text: string, forcePreview = false): boolean {
-  if (forcePreview) {
-    openGridPastePreview(text);
+function pasteTextIntoGrid(text: string, previewMode?: DataGridPasteMode): boolean {
+  if (previewMode) {
+    openGridPastePreview(text, { mode: previewMode });
     return false;
   }
   // SQL INSERT statements are only meaningful as new rows, so they are honored
@@ -8826,7 +8946,7 @@ function pasteTextIntoGrid(text: string, forcePreview = false): boolean {
   const range = selectedRange.value;
   const selectedWidth = range ? range.endCol - range.startCol + 1 : 1;
   if (plan.overflow || plan.impact.skippedCells > 0 || (selectedWidth > 1 && selectedWidth !== plan.columns.length)) {
-    openGridPastePreview(text, rows, preserveEmptyString);
+    openGridPastePreview(text, { autoRows: rows, internal: preserveEmptyString });
     return false;
   }
   return applyGridPastePlan(plan);
@@ -8842,17 +8962,39 @@ function pasteRowsIntoSelection(rows: GridPasteRows) {
 }
 
 type GridPasteRows = readonly (readonly (string | null)[])[];
+type GridPasteColumnOverrides = Readonly<Record<number, number | null>>;
 
 interface GridPastePlan {
   impact: { overwrittenRows: number; newRows: number; skippedCells: number };
-  columns: { source: string; target: string | null }[];
+  columns: { source: string; target: string | null; targetIndex: number | null }[];
   rows: GridPasteRows;
   updates: { item: RowItem; columnIndex: number; value: string | null }[];
   append: Extract<ReturnType<typeof preparePastedRows>, { ok: true }>["plan"] | null;
   overflow: boolean;
   preserveEmptyString: boolean;
+  keyMatch?: DataGridKeyPastePreview;
   error?: string;
 }
+
+// Some engines expose informational or sparse primary keys that do not ensure row uniqueness.
+const enforcedPrimaryKeyPasteDatabases = new Set<DatabaseType>(["mysql", "postgres", "sqlite", "sqlserver", "oracle", "oceanbase-oracle", "dameng", "kingbase", "highgo", "uxdb", "vastbase", "goldendb", "yashandb", "firebird", "h2", "db2", "informix", "saphana"]);
+const pasteMatchKeyColumns = computed(() => {
+  const meta = props.tableMeta;
+  const database = resolvedDatabaseType.value;
+  if (props.context !== "table-data" || !meta || !database || !enforcedPrimaryKeyPasteDatabases.has(database) || meta.tableType?.toUpperCase().includes("VIEW")) return [];
+  if (!props.editable || !canUpdateExistingRows.value || resolvedConnectionConfig.value?.read_only || isConditionalUpdateActive.value) return [];
+  const names = meta.physicalPrimaryKeys ?? physicalTablePrimaryKeys(meta.columns, indexes.value);
+  // The normal save path must use the same key as the clipboard lookup.
+  if (!names.length || new Set(names).size !== names.length || names.length !== meta.primaryKeys.length || !names.every((name) => meta.primaryKeys.includes(name))) return [];
+  const columns = names.map((name) => {
+    const matches = resultSourceColumns.value.flatMap((column, index) => (column === name ? [index] : []));
+    const index = matches.length === 1 ? matches[0]! : -1;
+    return { name, index, dataType: meta.columns.find((column) => column.name === name)?.data_type ?? allColumnTypes.value[index] };
+  });
+  return columns.every(({ index }) => displayableColumnIndexes.value.includes(index)) ? columns : [];
+});
+const pasteMatchKeyColumnNames = computed(() => (pasteMatchKeyColumns.value.length ? pasteMatchKeyColumns.value.map(({ index, name }) => props.result.columns[index] ?? name) : undefined));
+const pasteMatchTargetColumnIndexes = computed(() => [...new Set([...pasteMatchKeyColumns.value.map(({ index }) => index), ...visibleColumnIndexes.value])]);
 
 function pasteColumnIndexes(width: number, available: readonly number[], headers: readonly (string | null)[] | null): (number | null)[] {
   if (!headers) return Array.from({ length: width }, (_, index) => available[index] ?? null);
@@ -8880,24 +9022,126 @@ function pasteColumnIndexes(width: number, available: readonly number[], headers
   });
 }
 
-function buildGridPastePlan(rows: GridPasteRows, { headers = null, allowOverflow = true, preserveEmptyString = false }: { headers?: readonly (string | null)[] | null; allowOverflow?: boolean; preserveEmptyString?: boolean } = {}): GridPastePlan | null {
+function describePasteColumns(columnIndexes: readonly (number | null)[], headers: readonly (string | null)[] | null, suppliedColumns: ReadonlySet<number>): GridPastePlan["columns"] {
+  return columnIndexes.map((column, index) => ({
+    source: headers?.[index] ?? String(index + 1),
+    target: column !== null && suppliedColumns.has(column) ? (props.result.columns[column] ?? null) : null,
+    targetIndex: column,
+  }));
+}
+
+function buildKeyMatchPastePlan(rows: GridPasteRows, headers: readonly (string | null)[] | null, columnIndexes: readonly (number | null)[], preserveEmptyString: boolean): GridPastePlan {
+  const keys = pasteMatchKeyColumns.value;
+  const keyIndexes = new Set(keys.map(({ index }) => index));
+  const keyColumns: DataGridKeyPasteColumn[] = keys.map(({ index, dataType }) => ({ sourceIndex: columnIndexes.indexOf(index), targetIndex: index, dataType }));
+  const keySources = new Set(keyColumns.map(({ sourceIndex }) => sourceIndex));
+  const suppliedColumns = new Set(keyIndexes);
+  const plan: GridPastePlan = {
+    rows,
+    columns: describePasteColumns(columnIndexes, headers, suppliedColumns),
+    updates: [],
+    impact: {
+      overwrittenRows: 0,
+      newRows: 0,
+      skippedCells: rows.reduce((count, row) => count + row.length, 0),
+    },
+    append: null,
+    overflow: false,
+    preserveEmptyString,
+  };
+  for (const row of rows) {
+    for (const source of keySources) {
+      if (source >= 0 && source < row.length) plan.impact.skippedCells--;
+    }
+  }
+  if (!keyColumns.length) return { ...plan, error: t("grid.pastePreview.matchKeyUnavailable") };
+  if (keySources.has(-1)) return { ...plan, error: t("grid.pastePreview.matchKeyColumnsRequired") };
+
+  const loaded = props.result.rows;
+  const cellsWithTruncatedValues = largeValueCellMap(props.result);
+  const incompleteTargets = new Set((props.result.large_value_cells ?? []).filter((cell) => keyIndexes.has(cell.column_index)).map((cell) => cell.row_index));
+  const targets = loaded.flatMap((values, id) => (incompleteTargets.has(id) ? [] : [{ id, values }]));
+  const { matches, statuses, counts } = matchDataGridPasteRowsByKey(rows, keyColumns, targets, resolvedDatabaseType.value);
+  const keyMatch: DataGridKeyPastePreview = {
+    matchedRows: 0,
+    missingRows: counts.missing,
+    duplicateRows: counts.duplicateSource,
+    invalidRows: counts.invalid,
+    ambiguousRows: counts.duplicateTarget,
+    blockedRows: 0,
+    unchangedRows: 0,
+    previewRows: statuses.map((status, index) => ({ row: index + 1, status: status === "duplicate-source" ? "duplicate" : status === "duplicate-target" ? "ambiguous" : status })),
+  };
+
+  for (const { sourceIndex, targetId } of matches) {
+    const previewRow = keyMatch.previewRows[sourceIndex]!;
+    previewRow.target = String(targetId + 1);
+    const item = loadedGridRowItem(targetId);
+    const pendingColumns = dirtyRows.value.get(targetId);
+    if (!item || item.isDeleted || keys.some(({ index }) => pendingColumns?.has(index))) {
+      previewRow.status = "blocked";
+      keyMatch.blockedRows++;
+      continue;
+    }
+    let writableCells = 0;
+    const before = plan.updates.length;
+    rows[sourceIndex]!.forEach((value, sourceColumn) => {
+      const columnIndex = columnIndexes[sourceColumn];
+      if (columnIndex == null || keyIndexes.has(columnIndex) || !canEditCellItem(item, columnIndex) || cellsWithTruncatedValues.has(largeValueCellKey(targetId, columnIndex))) return;
+      writableCells++;
+      suppliedColumns.add(columnIndex);
+      const next = value === null ? null : coerceCellValue(value, loaded[targetId]![columnIndex], columnIndex, { preserveEmptyString });
+      if (next !== item.data[columnIndex]) plan.updates.push({ item, columnIndex, value });
+    });
+    plan.impact.skippedCells -= writableCells;
+    if (plan.updates.length > before) {
+      keyMatch.matchedRows++;
+    } else if (writableCells > 0) {
+      previewRow.status = "unchanged";
+      keyMatch.unchangedRows++;
+    } else {
+      previewRow.status = "blocked";
+      keyMatch.blockedRows++;
+    }
+  }
+  plan.columns = describePasteColumns(columnIndexes, headers, suppliedColumns);
+  plan.impact.overwrittenRows = keyMatch.matchedRows;
+  plan.keyMatch = keyMatch;
+  if (!plan.updates.length) plan.error = t("grid.pastePreview.matchKeyNoWritableChanges");
+  return plan;
+}
+
+function buildGridPastePlan(rows: GridPasteRows, options: { headers?: readonly (string | null)[] | null; allowOverflow?: boolean; preserveEmptyString?: boolean; mode?: DataGridPasteMode; overrides?: GridPasteColumnOverrides } = {}): GridPastePlan | null {
+  const { headers = null, allowOverflow = true, preserveEmptyString = false, mode = "overwrite", overrides } = options;
+  const appendOnly = mode === "append";
+  const matchKey = mode === "match-key";
   const rowNumberTarget = allowOverflow ? batchAppendPasteTargetRowId() : null;
   const blankTarget = rowNumberTarget === null && allowOverflow ? blankSelectionBatchAppendPasteTarget(rows) : null;
-  const appendTarget = rowNumberTarget ?? blankTarget?.rowId ?? null;
+  const appendTarget = appendOnly ? null : (rowNumberTarget ?? blankTarget?.rowId ?? null);
   const start = pasteStartCell(allowOverflow);
-  if (!props.editable || (appendTarget === null && !start)) return null;
+  if (!props.editable || (!appendOnly && !matchKey && appendTarget === null && !start)) return null;
   const startRow = start?.rowIndex ?? 0;
-  const available = headers || rowNumberTarget !== null ? visibleColumnIndexes.value : (blankTarget?.columnIndexes ?? visibleColumnIndexes.value.slice(start?.colIndex ?? 0));
+  const selectable = matchKey ? pasteMatchTargetColumnIndexes.value : visibleColumnIndexes.value;
+  const available = matchKey || headers || rowNumberTarget !== null ? selectable : (blankTarget?.columnIndexes ?? selectable.slice(start?.colIndex ?? 0));
   const width = rows.reduce((count, row) => Math.max(count, row.length), headers?.length ?? 0);
-  const columnIndexes = pasteColumnIndexes(width, available, headers);
+  const automaticColumns = pasteColumnIndexes(width, available, headers);
+  const reserved = new Set(overrides ? Object.values(overrides) : []);
+  const columnIndexes = overrides
+    ? automaticColumns.map((column, index) => {
+        const override = overrides[index];
+        if (override !== undefined) return override === null || selectable.includes(override) ? override : null;
+        return reserved.has(column) ? null : column;
+      })
+    : automaticColumns;
+  if (matchKey) return buildKeyMatchPastePlan(rows, headers, columnIndexes, preserveEmptyString);
 
   // The display order and actual column indexes used in the preview also drive staging.
-  const targets = appendTarget === null ? displayRowRefs.value.slice(startRow, startRow + rows.length).map(rowItemFromDisplayRef) : [];
+  const targets = appendOnly || appendTarget !== null ? [] : displayRowRefs.value.slice(startRow, startRow + rows.length).map(rowItemFromDisplayRef);
   const firstTarget = targets[0];
   const canAppend = allowOverflow && rows.length > 1 && !hasColumnSelection.value && canInsertRows.value && !isSaving.value && firstTarget?.sourceIndex !== undefined && canUpdateExistingRows.value && canEditRowItem(firstTarget);
   if (canAppend && targets[targets.length - 1]?.isDraft) targets.pop();
   const overflow = canAppend && rows.length > targets.length;
-  const append = canInsertRows.value && (appendTarget !== null || overflow) ? preparePastedRows(appendTarget, rows.slice(targets.length), columnIndexes, { skipUnavailable: true, preserveEmptyString }) : null;
+  const append = canInsertRows.value && (appendOnly || appendTarget !== null || overflow) ? preparePastedRows(appendTarget, rows.slice(targets.length), columnIndexes, { skipUnavailable: true, preserveEmptyString }) : null;
   const prepared = append?.ok ? append.plan : null;
 
   const updates: GridPastePlan["updates"] = [];
@@ -8912,10 +9156,7 @@ function buildGridPastePlan(rows: GridPasteRows, { headers = null, allowOverflow
     touchedRows.add(item.id);
     suppliedColumns.add(columnIndex);
   }
-  const columns = columnIndexes.map((column, index) => ({
-    source: headers?.[index] ?? String(index + 1),
-    target: column !== null && suppliedColumns.has(column) ? (props.result.columns[column] ?? null) : null,
-  }));
+  const columns = describePasteColumns(columnIndexes, headers, suppliedColumns);
   const totalCells = rows.reduce((count, row) => count + row.length, 0);
   const impact = {
     overwrittenRows: touchedRows.size + (prepared?.reusedRows ?? 0),
@@ -8935,7 +9176,7 @@ function applyGridPastePlan(plan: GridPastePlan): boolean {
       batchAppendPasteRowId.value = null;
     }
     for (const { item, columnIndex, value } of plan.updates) {
-      applyCellValueToItem(item, columnIndex, value, { preserveEmptyString: plan.preserveEmptyString });
+      applyCellValueToItem(item, columnIndex, value, { preserveEmptyString: plan.preserveEmptyString, requireManualSave: !!plan.keyMatch });
     }
   } finally {
     commitBatch();
@@ -8947,6 +9188,8 @@ function applyGridPastePlan(plan: GridPastePlan): boolean {
 function captureGridPasteContext() {
   return {
     result: props.result,
+    table: props.tableMeta,
+    connection: props.connectionId,
     version: dataGridResultLifecycle.beginOperation(),
     rows: displayRowRefs.value,
     columns: visibleColumnIndexes.value,
@@ -8960,6 +9203,8 @@ function captureGridPasteContext() {
 function isGridPasteContextCurrent(context: ReturnType<typeof captureGridPasteContext>): boolean {
   return (
     context.result === props.result &&
+    context.table === props.tableMeta &&
+    context.connection === props.connectionId &&
     dataGridResultLifecycle.isCurrent(context.version) &&
     context.rows === displayRowRefs.value &&
     context.columns === visibleColumnIndexes.value &&
@@ -8973,6 +9218,10 @@ function isGridPasteContextCurrent(context: ReturnType<typeof captureGridPasteCo
 const pendingGridPaste = shallowRef<{ text: string; autoRows: GridPasteRows; internal: boolean; context: ReturnType<typeof captureGridPasteContext> } | null>(null);
 const pastePreviewFormat = ref<DataGridPasteFormat>("auto");
 const pastePreviewHasHeader = ref(false);
+const pastePreviewMode = ref<DataGridPasteMode>("overwrite");
+const pastePreviewMappings = shallowRef<GridPasteColumnOverrides>({});
+const pastePreviewTargetColumnIndexes = computed(() => (pastePreviewMode.value === "match-key" ? pasteMatchTargetColumnIndexes.value : visibleColumnIndexes.value));
+const pastePreviewTargetColumns = computed(() => pastePreviewTargetColumnIndexes.value.map((index) => ({ index, name: props.result.columns[index] ?? String(index + 1) })));
 const pastePreviewOpen = computed({
   get: () => pendingGridPaste.value !== null,
   set: (open) => {
@@ -8980,9 +9229,18 @@ const pastePreviewOpen = computed({
   },
 });
 
-function openGridPastePreview(text: string, autoRows = parseDataGridClipboard(text), internal = isInternalDataGridClipboardCopy(text)) {
+function resetPastePreviewMappings() {
+  pastePreviewMappings.value = {};
+}
+
+watch([pastePreviewFormat, pastePreviewHasHeader], resetPastePreviewMappings, { flush: "sync" });
+
+function openGridPastePreview(text: string, options: { autoRows?: GridPasteRows; internal?: boolean; mode?: DataGridPasteMode } = {}) {
+  const { autoRows = parseDataGridClipboard(text), internal = isInternalDataGridClipboardCopy(text), mode = "overwrite" } = options;
   pastePreviewFormat.value = "auto";
   pastePreviewHasHeader.value = false;
+  pastePreviewMode.value = mode;
+  resetPastePreviewMappings();
   pendingGridPaste.value = { text, autoRows, internal, context: captureGridPasteContext() };
 }
 
@@ -8990,6 +9248,7 @@ const pastePreview = computed<{ plan: GridPastePlan | null; error?: string }>(()
   const pending = pendingGridPaste.value;
   if (!pending) return { plan: null };
   if (!isGridPasteContextCurrent(pending.context) || !props.editable || isSaving.value) return { plan: null, error: t("grid.pastePreview.selectionChanged") };
+  if (pastePreviewMode.value === "match-key" && props.loading) return { plan: null, error: t("grid.pastePreview.selectionChanged") };
   try {
     const format = pastePreviewFormat.value;
     const rows = format === "auto" ? pending.autoRows : parseDataGridClipboard(pending.text, format);
@@ -8997,6 +9256,8 @@ const pastePreview = computed<{ plan: GridPastePlan | null; error?: string }>(()
     const plan = buildGridPastePlan(withHeader ? rows.slice(1) : rows, {
       headers: withHeader ? (rows[0] ?? []) : null,
       preserveEmptyString: format === "auto" && pending.internal,
+      mode: pastePreviewMode.value,
+      overrides: pastePreviewMappings.value,
     });
     return { plan, error: plan?.error ?? (plan ? undefined : t("grid.pastePreview.noWritableCells")) };
   } catch (error) {
@@ -9004,6 +9265,18 @@ const pastePreview = computed<{ plan: GridPastePlan | null; error?: string }>(()
     return { plan: null, error: t("grid.pastePreview.invalidFormat") };
   }
 });
+
+function mapPastePreviewColumn(sourceIndex: number, columnIndex: number | null) {
+  if (!pastePreview.value.plan?.columns[sourceIndex] || (columnIndex !== null && !pastePreviewTargetColumnIndexes.value.includes(columnIndex))) return;
+  const mappings = { ...pastePreviewMappings.value };
+  if (columnIndex !== null) {
+    for (const [source, target] of Object.entries(mappings)) {
+      if (target === columnIndex) mappings[Number(source)] = null;
+    }
+  }
+  mappings[sourceIndex] = columnIndex;
+  pastePreviewMappings.value = mappings;
+}
 
 function confirmGridPaste() {
   const pending = pendingGridPaste.value;
@@ -9013,8 +9286,8 @@ function confirmGridPaste() {
   applyGridPastePlan(plan);
 }
 
-function openSpecialPaste() {
-  void pasteClipboardIntoSelection(true).catch((error) => toast(t("grid.copyFailed", { message: error?.message || String(error) }), 5000));
+function openSpecialPaste(mode: DataGridPasteMode = pasteStartCell(true) || canAppendPastedRows() ? "overwrite" : canInsertRows.value ? "append" : "match-key") {
+  void pasteClipboardIntoSelection(mode).catch((error) => toast(t("grid.copyFailed", { message: error?.message || String(error) }), 5000));
 }
 
 function onGridPaste(event: ClipboardEvent) {
@@ -9067,7 +9340,7 @@ const replaceAvailable = computed(() => !!props.editable && hasDataGridSaveTarge
 const replaceResolving = ref(false);
 const replaceBusy = computed(() => replaceResolving.value || isSaving.value || gridSurfaceBusy.value || props.loading === true);
 
-function replacementRowItem(rowId: number): RowItem | undefined {
+function loadedGridRowItem(rowId: number): RowItem | undefined {
   const row = props.result.rows[rowId];
   if (!row || rowId < 0) return undefined;
   const dirty = dirtyRows.value.get(rowId);
@@ -9089,7 +9362,7 @@ function replacementCellInScope(rowId: number, col: number): boolean {
 
 const replacementMatches = computed(() => {
   if (!replaceOpen.value || !replaceAvailable.value) return [];
-  const items = new Map(props.result.rows.map((_, rowId) => [rowId, replacementRowItem(rowId)!]));
+  const items = new Map(props.result.rows.map((_, rowId) => [rowId, loadedGridRowItem(rowId)!]));
   return findDataGridReplacementMatches({
     rows: [...items.values()].map((item) => ({ rowId: item.id, data: item.data })),
     search: deferredClientSearchText.value,
@@ -9139,7 +9412,7 @@ async function replaceGridMatches(currentOnly = false) {
       search,
       replacement,
       caseSensitive,
-      needsResolution: (rowId, col) => isLargeValuePreview(replacementRowItem(rowId), col),
+      needsResolution: (rowId, col) => isLargeValuePreview(loadedGridRowItem(rowId), col),
       resolveValues: resolveLargeValueCells,
     });
     if (props.result !== sourceResult) return;
@@ -12816,7 +13089,14 @@ const gridContextMenuItems = computed<ContextMenuItem[]>(() => {
         icon: ClipboardPaste,
         action: openSpecialPaste,
         visible: !!props.editable,
-        disabled: !pasteStartCell(true) && !canAppendPastedRows(),
+        disabled: !pasteStartCell(true) && !canAppendPastedRows() && !canInsertRows.value && !pasteMatchKeyColumns.value.length,
+      },
+      {
+        label: t("grid.pastePreview.matchKeyAction"),
+        icon: ClipboardPaste,
+        action: () => openSpecialPaste("match-key"),
+        visible: pasteMatchKeyColumns.value.length > 0,
+        disabled: props.loading || isSaving.value,
       },
       { label: "", separator: true, visible: gridSnapshotContext !== null },
       {
@@ -13058,6 +13338,18 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
           >
             <template #leading>
               <slot v-if="hasResultToolbarActionsSlot" name="result-toolbar-actions" :compact="compactDataGridToolbar" />
+              <DataGridSavedViews
+                v-if="savedViewScope"
+                :views="savedViews.views.value"
+                :active-id="activeSavedViewId"
+                :disabled="savedViewControlsDisabled"
+                :compact="compactDataGridToolbar"
+                @apply="applySavedView"
+                @create="createSavedView"
+                @update="updateSavedView"
+                @rename="renameSavedView"
+                @remove="removeSavedView"
+              />
               <Tooltip v-if="showQueryEditReadOnlyBadge">
                 <TooltipTrigger as-child>
                   <div class="flex h-5 items-center gap-1 rounded border border-muted-foreground/30 bg-muted/60 px-1.5 text-xs font-medium text-muted-foreground">
@@ -15020,12 +15312,20 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
       v-model:open="pastePreviewOpen"
       v-model:format="pastePreviewFormat"
       v-model:first-row-is-header="pastePreviewHasHeader"
+      v-model:mode="pastePreviewMode"
       :impact="pastePreview.plan?.impact ?? null"
       :columns="pastePreview.plan?.columns ?? []"
       :rows="pastePreview.plan?.rows ?? []"
       :error="pastePreview.error"
       :can-apply="!!pastePreview.plan && !pastePreview.error"
+      :can-append="canInsertRows"
+      :target-columns="pastePreviewTargetColumns"
+      :match-key-columns="pasteMatchKeyColumnNames"
+      :key-match="pastePreview.plan?.keyMatch"
+      :has-manual-mapping="Object.keys(pastePreviewMappings).length > 0"
       @apply="confirmGridPaste"
+      @map-column="mapPastePreviewColumn"
+      @reset-mapping="resetPastePreviewMappings"
     />
 
     <DataGridExtractorDialog v-model:open="extractorConfigOpen" :preference="selectedCopyPreference" :options="settingsStore.editorSettings.dataGridExtractorOptions" :items="copyPreferenceMenuItems" :preview="previewWithPreference" @save="saveExtractorConfiguration" />

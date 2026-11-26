@@ -6,6 +6,7 @@ export { DataGridPasteParseError, type DataGridPasteFormat } from "@/lib/dataGri
 
 export type DataGridPasteIntent = "native" | "block" | "paste";
 export type DataGridSelectAllIntent = "native" | "block" | "select";
+export type DataGridPasteMode = "overwrite" | "append" | "match-key";
 
 export interface DataGridPasteCell {
   rowOffset: number;

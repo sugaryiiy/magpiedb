@@ -8,6 +8,7 @@ import type { QueryResult } from "@/types/database";
 import type { CustomSaveHandler } from "@/composables/useDataGridEditor";
 import { buildMongoUpdateDocument } from "@/lib/mongo/mongoDocumentValues";
 import { clearDataGridClipboardCopy, rememberDataGridClipboardCopy } from "@/lib/dataGrid/dataGridClipboard";
+import { uniqueDataGridColumnOrderKeys } from "@/lib/dataGrid/dataGridColumnOrder";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const readTextFromClipboard = vi.hoisted(() => vi.fn<() => Promise<string>>());
@@ -91,6 +92,7 @@ function defaultResult(): QueryResult {
 
 interface MountGridOptions {
   result?: QueryResult;
+  tableName?: string;
   quickEntry?: boolean;
   hideNullColumns?: boolean;
   readonlyColumnIndexes?: number[];
@@ -125,7 +127,7 @@ function mountGrid(options: MountGridOptions = {}) {
                 customSaveHandler: options.customSaveHandler,
                 readonlyColumnIndexes: options.readonlyColumnIndexes,
                 tableMeta: {
-                  tableName: "paste_target",
+                  tableName: options.tableName ?? "paste_target",
                   columns: gridResult.columns.map((name, index) => ({
                     name,
                     data_type: index === 0 ? "int" : "varchar",
@@ -214,6 +216,39 @@ function pastePreview(): HTMLElement {
 
 function pastePreviewImpact(): number[] {
   return [...pastePreview().querySelectorAll("dl dd")].map((description) => Number(description.textContent));
+}
+
+async function choosePastePreviewOption(selector: string, value: string) {
+  const select = pastePreview().querySelector<HTMLSelectElement>(selector);
+  if (!select) throw new Error(`Paste preview select not found: ${selector}`);
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+}
+
+function pastePreviewMapping(): string[] {
+  return [...pastePreview().querySelectorAll<HTMLSelectElement>("[data-grid-paste-map-column]")].map((select) => select.value);
+}
+
+async function openPasteSpecial(cell: HTMLElement, text: string) {
+  cell.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
+  await settle();
+  const action = [...document.querySelectorAll<HTMLButtonElement>("[data-dbx-context-menu] button")].find((button) => button.textContent?.trim() === i18n.global.t("grid.pasteSpecial"));
+  if (!action) throw new Error("Paste Special action not found");
+  readTextFromClipboard.mockResolvedValueOnce(text);
+  action.click();
+  await settle();
+}
+
+async function usePastePreviewHeaders() {
+  const headerToggle = pastePreview().querySelector<HTMLInputElement>('input[type="checkbox"]');
+  if (!headerToggle) throw new Error("Paste preview header checkbox not found");
+  headerToggle.click();
+  await settle();
+}
+
+function pastePreviewRowStatuses(): string[] {
+  return [...pastePreview().querySelectorAll<HTMLElement>("[data-grid-paste-row-status]")].map((row) => row.dataset.gridPasteRowStatus ?? "");
 }
 
 async function applyPastePreview() {
@@ -483,6 +518,30 @@ describe("DataGrid multi-row clipboard paste", () => {
     expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "NULL", "seed-2", "seed-3"]]);
   });
 
+  it("appends every pasted row while preserving existing rows and pending inserts", async () => {
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ customSaveHandler: { save, supportsInsert: true } });
+    await settle();
+    await addBlankRow(host);
+    await selectCell(visibleCells(pendingRows(host)[0]!)[2]!);
+    await paste(host, "pending value");
+    await addBlankRow(host);
+
+    const originalRows = displayRows(host).map(visibleCellTexts);
+    await selectCell(visibleCells(displayRows(host)[0]!)[2]!);
+    await paste(host, "first\none more\nthird\nfourth");
+    expect(pastePreviewImpact()).toEqual([3, 1, 0]);
+
+    await choosePastePreviewOption("[data-grid-paste-mode]", "append");
+    expect(pastePreviewImpact()).toEqual([0, 4, 0]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual(originalRows);
+    expect(save).not.toHaveBeenCalled();
+
+    await applyPastePreview();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([...originalRows, ["NULL", "NULL", "first", "NULL"], ["NULL", "NULL", "one more", "NULL"], ["NULL", "NULL", "third", "NULL"], ["NULL", "NULL", "fourth", "NULL"]]);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("blocks a confirmed paste after the grid selection changes", async () => {
     const { host } = mountGrid();
     await settle();
@@ -501,18 +560,118 @@ describe("DataGrid multi-row clipboard paste", () => {
     const { host } = mountGrid();
     await settle();
     const [row] = displayRows(host);
-    visibleCells(row!)[2]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 }));
-    await settle();
-    const action = [...document.querySelectorAll<HTMLButtonElement>("[data-dbx-context-menu] button")].find((button) => button.textContent?.trim() === i18n.global.t("grid.pasteSpecial"));
-    expect(action).toBeDefined();
-    readTextFromClipboard.mockResolvedValueOnce("Ada, Grace");
-    action!.click();
-    await settle();
+    await openPasteSpecial(visibleCells(row!)[2]!, "Ada, Grace");
 
     expect(pastePreviewImpact()).toEqual([1, 0, 0]);
     expect(visibleCellTexts(displayRows(host)[0]!)[2]).toBe("seed-2");
     await applyPastePreview();
     expect(visibleCellTexts(displayRows(host)[0]!)[2]).toBe("Ada, Grace");
+  });
+
+  it("stages shuffled clipboard rows by primary key and skips missing and duplicate source keys", async () => {
+    const result = defaultResult();
+    result.rows.push([2, null, "second", "second note"], [3, null, "third", "third note"], [4, null, "fourth", "fourth note"]);
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ result, quickEntry: true, hideNullColumns: true, customSaveHandler: { save } });
+    await settle();
+    const originalValues = displayRows(host).map(visibleCellTexts);
+
+    await openPasteSpecial(visibleCells(displayRows(host)[0]!)[2]!, "c2,c0\nthird changed,3\nmissing,20\nduplicate first,2\nduplicate second,2\nfirst changed,1\nfourth,4\ninvalid,not-a-number");
+    await choosePastePreviewOption("[data-grid-paste-mode]", "match-key");
+    await usePastePreviewHeaders();
+
+    expect(pastePreviewMapping()).toEqual(["2", "0"]);
+    expect(pastePreviewRowStatuses()).toEqual(["matched", "missing", "duplicate", "duplicate", "matched"]);
+    const nextPreviewPage = pastePreview().querySelector<HTMLButtonElement>("[data-grid-paste-match-next]");
+    if (!nextPreviewPage) throw new Error("Primary-key paste next preview page not found");
+    nextPreviewPage.click();
+    await settle();
+    expect(pastePreviewRowStatuses()).toEqual(["unchanged", "invalid"]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual(originalValues);
+    expect(save).not.toHaveBeenCalled();
+
+    await applyPastePreview();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["1", "first changed", "seed-3"],
+      ["2", "second", "second note"],
+      ["3", "third changed", "third note"],
+      ["4", "fourth", "fourth note"],
+    ]);
+    expect(result.rows.map((row) => row[2])).toEqual(["seed-2", "second", "third", "fourth"]);
+    expect(save).not.toHaveBeenCalled();
+
+    // A later quick-entry edit would auto-save the batch without the interlock.
+    visibleCells(displayRows(host)[1]!)[2]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelector(".cell-edit-input")).toBeTruthy());
+    const editor = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(".cell-edit-input");
+    if (!editor) throw new Error("Quick-entry cell editor not found");
+    editor.value = "second note edited";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle();
+    expect(visibleCellTexts(displayRows(host)[1]!)[2]).toBe("second note edited");
+    expect(save).not.toHaveBeenCalled();
+
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "s" }));
+    await settle();
+    expect(save).toHaveBeenCalledTimes(1);
+    const changes = save.mock.calls[0]![0];
+    expect(changes.dirtyRows).toEqual(
+      new Map([
+        [0, new Map([[2, "first changed"]])],
+        [1, new Map([[3, "second note edited"]])],
+        [2, new Map([[2, "third changed"]])],
+      ]),
+    );
+    expect(changes.newRows).toHaveLength(0);
+  });
+
+  it("matches loaded primary keys independently of the local column filter", async () => {
+    const result = defaultResult();
+    result.rows.push([2, null, "filtered row", "second note"]);
+    result.local_column_filters = { "0": ["num:1"] };
+    result.local_hidden_column_keys = uniqueDataGridColumnOrderKeys(result.columns).slice(0, 1);
+    const save = vi.fn<CustomSaveHandler["save"]>().mockResolvedValue(undefined);
+    const { host } = mountGrid({ result, tableName: "paste_target_with_hidden_key", hideNullColumns: true, customSaveHandler: { save } });
+    await settle();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["seed-2", "seed-3"]]);
+
+    await openPasteSpecial(visibleCells(displayRows(host)[0]!)[0]!, "c0,c2\n2,updated hidden row");
+    await choosePastePreviewOption("[data-grid-paste-mode]", "match-key");
+    await usePastePreviewHeaders();
+    expect(pastePreviewMapping()).toEqual(["0", "2"]);
+    expect(pastePreviewRowStatuses()).toEqual(["matched"]);
+
+    await applyPastePreview();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["seed-2", "seed-3"]]);
+    expect(save).not.toHaveBeenCalled();
+    gridRoot(host).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, key: "s" }));
+    await settle();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![0].dirtyRows).toEqual(new Map([[1, new Map([[2, "updated hidden row"]])]]));
+  });
+
+  it("opens append-only Paste Special from the Add Row menu in an empty table", async () => {
+    const result = defaultResult();
+    result.rows = [];
+    const { host } = mountGrid({ result });
+    await settle();
+    const menu = [...host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find((button) => button.getAttribute("aria-label") === i18n.global.t("grid.addRow"));
+    if (!menu) throw new Error("Add Row dropdown not found");
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === i18n.global.t("grid.pasteSpecial"));
+    if (!action) throw new Error("Add Row Paste Special action not found");
+    readTextFromClipboard.mockResolvedValueOnce("10\n11");
+    action.click();
+    await settle();
+
+    expect(pastePreview().querySelector<HTMLSelectElement>("[data-grid-paste-mode]")?.value).toBe("append");
+    expect(pastePreviewImpact()).toEqual([0, 2, 0]);
+    expect(displayRows(host)).toHaveLength(0);
+
+    await applyPastePreview();
+    expect(displayRows(host).map((row) => visibleCellTexts(row)[0])).toEqual(["10", "11"]);
   });
 
   it("keeps empty strings, NULL and precision-sensitive text from an internal clipboard copy", async () => {
@@ -550,15 +709,48 @@ describe("DataGrid multi-row clipboard paste", () => {
     await settle();
 
     expect(pastePreviewImpact()).toEqual([1, 1, 4]);
-    const mapping = [...pastePreview().querySelectorAll('thead tr:nth-child(2) th[scope="col"]')].map((cell) => cell.textContent?.trim());
-    const skipped = i18n.global.t("grid.pastePreview.skippedColumn");
-    expect(mapping).toEqual(["c3", skipped, skipped, "c0"]);
+    const mapping = [...pastePreview().querySelectorAll("[data-grid-paste-target]")].map((cell) => cell.getAttribute("data-grid-paste-target"));
+    expect(mapping).toEqual(["c3", "", "", "c0"]);
     expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "seed-2", "seed-3"]]);
 
     await applyPastePreview();
     expect(displayRows(host).map(visibleCellTexts)).toEqual([
       ["10", "seed-2", "updated"],
       ["11", "NULL", "appended"],
+    ]);
+  });
+
+  it("reassigns and resets header mappings without editing rows until confirmation", async () => {
+    const { host } = mountGrid({ hideNullColumns: true });
+    await settle();
+    await selectCell(visibleCells(displayRows(host)[0]!)[0]!);
+    await paste(host, "Import note,Other,c2\nupdated,scratch,matched\nappended,ignored,extra");
+    const headerToggle = pastePreview().querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!headerToggle) throw new Error("Paste preview header checkbox not found");
+    headerToggle.click();
+    await settle();
+
+    expect(pastePreviewMapping()).toEqual(["", "", "2"]);
+    await choosePastePreviewOption('[data-grid-paste-map-column="0"]', "2");
+    expect(pastePreviewMapping()).toEqual(["2", "", ""]);
+    await choosePastePreviewOption('[data-grid-paste-map-column="1"]', "3");
+    expect(pastePreviewMapping()).toEqual(["2", "3", ""]);
+    await choosePastePreviewOption('[data-grid-paste-map-column="1"]', "");
+    expect(pastePreviewMapping()).toEqual(["2", "", ""]);
+
+    const reset = pastePreview().querySelector<HTMLButtonElement>("[data-grid-paste-reset-mapping]");
+    if (!reset) throw new Error("Paste preview reset button not found");
+    reset.click();
+    await settle();
+    expect(pastePreviewMapping()).toEqual(["", "", "2"]);
+
+    await choosePastePreviewOption('[data-grid-paste-map-column="0"]', "3");
+    expect(pastePreviewImpact()).toEqual([1, 1, 2]);
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([["1", "seed-2", "seed-3"]]);
+    await applyPastePreview();
+    expect(displayRows(host).map(visibleCellTexts)).toEqual([
+      ["1", "matched", "updated"],
+      ["NULL", "extra", "appended"],
     ]);
   });
 

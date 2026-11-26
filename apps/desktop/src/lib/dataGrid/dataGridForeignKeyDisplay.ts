@@ -199,7 +199,7 @@ export function reconcileManualReferenceColumn(currentColumn: string, referenceC
   return referenceColumns[0]?.name ?? "";
 }
 
-function canonicalNumericReferenceValue(value: string | number): string | undefined {
+export function canonicalNumericReferenceValue(value: string | number): string | undefined {
   const text = typeof value === "number" ? (Number.isFinite(value) ? String(value) : "") : value.trim();
   const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text);
   if (!match) return undefined;
@@ -210,10 +210,10 @@ function canonicalNumericReferenceValue(value: string | number): string | undefi
   let digits = `${integerDigits}${fractionalDigits}`;
   const firstNonZero = digits.search(/[1-9]/);
   if (firstNonZero < 0) return "0";
-  let decimalPosition = integerDigits.length + explicitExponent - firstNonZero;
   digits = digits.slice(firstNonZero).replace(/0+$/, "");
-  decimalPosition -= digits.length;
-  return `${match[1] === "-" ? "-" : ""}${digits}e${decimalPosition}`;
+  const exponent = explicitExponent + (integerDigits.length - firstNonZero - digits.length);
+  if (!Number.isSafeInteger(exponent)) return undefined;
+  return `${match[1] === "-" ? "-" : ""}${digits}e${exponent}`;
 }
 
 export function foreignKeyDisplayValueKey(value: CellValue | undefined, keyDataType?: string): string | undefined {
