@@ -408,10 +408,31 @@ func runStatement(ctx context.Context, q queryRunner, statement, dialect string,
 		return out, nil
 	}
 	rows, e := q.QueryContext(ctx, statement)
+	var fallback mysqlPaginationFallback
+	if e != nil && dialect == "mysql" {
+		if retry, ok := mysqlDuplicateColumnFallback(statement, e); ok {
+			fallback = retry
+			rows, e = q.QueryContext(ctx, fallback.sql)
+		}
+	}
 	if e != nil {
 		return out, e
 	}
 	defer rows.Close()
+	if fallback.count {
+		var count int64
+		for rows.Next() {
+			count++
+		}
+		if e = rows.Err(); e != nil {
+			return out, e
+		}
+		out.Columns = []string{"COUNT(*)"}
+		out.ColumnTypes = []string{"BIGINT"}
+		out.Rows = [][]any{{normalizeValue(count, "BIGINT")}}
+		out.ExecutionTimeMS = time.Since(start).Milliseconds()
+		return out, nil
+	}
 	out.Columns, e = rows.Columns()
 	if e != nil {
 		return out, e
@@ -425,7 +446,18 @@ func runStatement(ctx context.Context, q queryRunner, statement, dialect string,
 	// Drain via Next instead: the request context then continues to interrupt it.
 	// RETURNING mutations also need draining to report their full affected count.
 	drain := dialect == "mysql" || mutation
+	windowed := fallback.limit > 0
 	for rows.Next() {
+		if windowed {
+			if fallback.offset > 0 {
+				fallback.offset--
+				continue
+			}
+			if fallback.limit == 0 {
+				continue
+			}
+			fallback.limit--
+		}
 		if mutation {
 			out.AffectedRows++
 		}

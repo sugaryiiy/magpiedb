@@ -156,6 +156,10 @@ func buildSQL(path string, p map[string]any) (any, bool, error) {
 			return nil, true, errors.New("Pagination is not implemented for this database")
 		}
 		paged := fmt.Sprintf("SELECT * FROM (\n%s\n) AS dbx_page LIMIT %d OFFSET %d", base, limit, offset)
+		count := "SELECT COUNT(*) FROM (\n" + base + "\n) AS dbx_count"
+		if kind == "mysql" {
+			paged, count = database.MySQLPaginationSQL(base, limit, offset)
+		}
 		if boolValue(options, "firstPageUsesActualSql") && offset == 0 {
 			paged = sql
 		}
@@ -163,7 +167,7 @@ func buildSQL(path string, p map[string]any) (any, bool, error) {
 		plan["pageSql"] = paged
 		plan["pageLimit"] = limit
 		plan["pageOffset"] = offset
-		plan["countSql"] = "SELECT COUNT(*) FROM (\n" + base + "\n) AS dbx_count"
+		plan["countSql"] = count
 		return plan, true, nil
 	case "/api/query/build-sorted-sql":
 		sql, err := cleanSQL(str(options, "originalSql"), str(options, "databaseType"))
