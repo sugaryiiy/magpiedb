@@ -37,6 +37,7 @@ export interface SavedOpenTab {
   editorViewport?: QueryTab["editorViewport"];
   editorSelection?: QueryTab["editorSelection"];
   originalSql?: string;
+  queryConsole?: boolean;
   savedSqlId?: string;
   externalSqlPath?: string;
   externalSqlFileVersion?: QueryTab["externalSqlFileVersion"];
@@ -185,6 +186,7 @@ export function serializeOpenTabs(tabs: QueryTab[]): SavedOpenTab[] {
     // File-backed drafts retain their baseline, including when the edited SQL is empty.
     // Clean file-backed tabs omit it so startup can hydrate the current file content.
     ...(tab.originalSql !== undefined && ((!tab.savedSqlId && !tab.externalSqlPath) || tab.sql !== tab.originalSql) ? { originalSql: tab.originalSql } : {}),
+    ...(tab.queryConsole ? { queryConsole: true } : {}),
     savedSqlId: tab.savedSqlId,
     externalSqlPath: tab.externalSqlPath,
     ...(tab.externalSqlFileVersion ? { externalSqlFileVersion: tab.externalSqlFileVersion } : {}),

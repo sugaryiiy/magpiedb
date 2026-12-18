@@ -1971,6 +1971,8 @@ export interface QueryTab {
    * database belongs to (undefined for internal/default catalog). */
   catalog?: string;
   sql: string;
+  /** Created through a New Query action, not a file, template or history entry. */
+  queryConsole?: boolean;
   savedSqlId?: string;
   externalSqlPath?: string;
   externalSqlFileVersion?: ExternalSqlFileVersion;
@@ -2355,6 +2357,8 @@ export interface SavedSqlFolder {
 }
 
 export interface SavedSqlFile {
+  /** Only explicitly created query consoles belong in the console list. */
+  queryConsole?: boolean;
   id: string;
   connectionId: string;
   folderId?: string;

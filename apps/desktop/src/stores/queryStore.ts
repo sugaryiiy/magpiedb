@@ -2833,7 +2833,7 @@ export const useQueryStore = defineStore("query", () => {
     schema?: string,
     initialSql?: string,
     catalog?: string,
-    options: { forceNew?: boolean; activate?: boolean; forceWordWrap?: boolean; insertAfterActive?: boolean; sourceView?: boolean } = {},
+    options: { forceNew?: boolean; activate?: boolean; forceWordWrap?: boolean; insertAfterActive?: boolean; sourceView?: boolean; queryConsole?: boolean } = {},
   ) {
     if (title && !options.forceNew) {
       const existing = findTabByIdentity(connectionId, database, title, mode, schema, catalog);
@@ -2852,6 +2852,7 @@ export const useQueryStore = defineStore("query", () => {
       customTitle: mode === "query" && title ? true : undefined,
       forceWordWrap: options.forceWordWrap,
       sourceView: options.sourceView,
+      ...(options.queryConsole ? { queryConsole: true } : {}),
       connectionId,
       database,
       schema,
@@ -5426,6 +5427,7 @@ export const useQueryStore = defineStore("query", () => {
   function linkExternalSqlPath(id: string, path: string, title?: string, version?: QueryTab["externalSqlFileVersion"]) {
     const tab = tabs.value.find((t) => t.id === id);
     if (!tab) return;
+    tab.queryConsole = undefined;
     tab.externalSqlPath = path;
     tab.externalSqlFileVersion = version;
     tab.externalSqlIgnoredFileVersion = undefined;
@@ -5468,14 +5470,17 @@ export const useQueryStore = defineStore("query", () => {
     return synchronized;
   }
 
-  function openSavedSql(file: SavedSqlFile, options: OpenSavedSqlOptions = {}) {
-    const targetMode = options.targetMode ?? useSettingsStore().editorSettings.savedSqlOpenTargetMode;
+  function savedSqlOpenTarget(file: SavedSqlFile, targetMode = useSettingsStore().editorSettings.savedSqlOpenTargetMode) {
     const currentTarget = currentSavedSqlExecutionTarget();
     const resolvedCurrent = targetMode === "current" ? currentTarget : undefined;
     const effectiveConnectionId = file.connectionId || resolvedCurrent?.connectionId || currentTarget?.connectionId || "";
     const connection = effectiveConnectionId ? useConnectionStore().getConfig(effectiveConnectionId) : undefined;
     const fallbackDb = connection ? targetDefaultDatabase(connection) || connection.database : undefined;
-    const target = resolveSavedSqlExecutionTarget(file, targetMode, resolvedCurrent ?? currentTarget, fallbackDb);
+    return resolveSavedSqlExecutionTarget(file, targetMode, resolvedCurrent ?? currentTarget, fallbackDb);
+  }
+
+  function openSavedSql(file: SavedSqlFile, options: OpenSavedSqlOptions = {}) {
+    const target = savedSqlOpenTarget(file, options.targetMode);
     const existing = tabs.value.find((tab) => tab.savedSqlId === file.id);
     if (existing) {
       persistSavedSqlEditorPosition(existing);
@@ -9709,6 +9714,7 @@ export const useQueryStore = defineStore("query", () => {
     linkSavedSql,
     linkExternalSqlPath,
     openExternalSqlFile,
+    savedSqlOpenTarget,
     openSavedSql,
     requestEditorReveal,
     hydrateSavedSqlTabs,

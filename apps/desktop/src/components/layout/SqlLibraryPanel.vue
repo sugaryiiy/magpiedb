@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowDownWideNarrow, ArrowRightLeft, ChevronsDownUp, Database, Download, FilePlus, FileText, FolderCog, FolderClosed, FolderOpen, FolderPlus, Layers, Library, Loader2, LocateFixed, Pencil, Play, Search, Trash2, Upload, X } from "@lucide/vue";
+import { ArrowDownWideNarrow, ArrowRightLeft, ChevronsDownUp, Database, Download, FilePlus, FileText, FolderCog, FolderClosed, FolderOpen, FolderPlus, Layers, Library, SquareTerminal, Loader2, LocateFixed, Pencil, Play, Search, Trash2, Upload, X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -10,6 +10,7 @@ import CustomContextMenu, { type ContextMenuItem as CtxMenuItem } from "@/compon
 import ConnectionTreeSelect from "@/components/connection/ConnectionTreeSelect.vue";
 import HelpTooltip from "@/components/ui/tooltip/HelpTooltip.vue";
 import LightTooltip from "@/components/ui/LightTooltip.vue";
+import SqlQueryManager from "@/components/layout/SqlQueryManager.vue";
 import SqlLibrarySearchSnippet from "@/components/layout/SqlLibrarySearchSnippet.vue";
 import type { SavedSqlLineMatch } from "@/lib/savedSql/savedSqlSearch";
 import { useToast } from "@/composables/useToast";
@@ -56,6 +57,7 @@ type DragItemType = "folder" | "file" | "unfiled";
 type DropPosition = "before" | "after" | "inside";
 
 const activeConnectionIds = computed(() => new Set(connectionStore.connections.map((c) => c.id)));
+const showQueryManager = ref(false);
 const searchText = ref("");
 const searchQuery = computed(() => searchText.value.trim().toLowerCase());
 
@@ -487,6 +489,7 @@ async function openNewQueryInFolder(folder?: SavedSqlFolder) {
       folderId: folder?.id,
       name,
       database,
+      queryConsole: true,
       sql: "",
     });
     const tabId = queryStore.openSavedSql(file);
@@ -1389,8 +1392,8 @@ function showDropInside(targetId: string) {
       </LightTooltip>
     </div>
 
-    <div class="border-b shrink-0 px-2 py-1">
-      <div class="relative">
+    <div class="flex items-center gap-1.5 border-b shrink-0 px-2 py-1">
+      <div class="relative min-w-0 flex-1">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
         <input
           data-sql-library-search
@@ -1399,14 +1402,20 @@ function showDropInside(targetId: string) {
           autocapitalize="off"
           autocorrect="off"
           spellcheck="false"
-          class="w-full h-6 pl-7 pr-6 text-[13px] rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-ring"
+          class="min-w-0 w-full h-6 pl-7 pr-6 text-[13px] rounded border border-border bg-background focus:outline-none focus:ring-1 focus:ring-ring"
           :placeholder="t('grid.search')"
         />
         <button v-if="searchText" type="button" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" @click="searchText = ''">
           <X class="h-3 w-3" />
         </button>
       </div>
+      <Button variant="outline" size="sm" class="h-6 max-w-[55%] gap-1 px-2 text-xs" @click="showQueryManager = true">
+        <SquareTerminal class="size-3.5" />
+        <span class="truncate">{{ t("sqlLibrary.queryConsole") }}</span>
+      </Button>
     </div>
+
+    <SqlQueryManager v-if="showQueryManager" @close="showQueryManager = false" />
 
     <div class="min-h-0 flex-1 overflow-y-auto py-1">
       <CustomContextMenu :items="contextMenuItems" @close="clearContextTarget">

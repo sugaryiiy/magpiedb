@@ -2009,16 +2009,17 @@ async function newQuery() {
           tableName: node.label,
           columns: [],
         });
-        openSqlTemplateTab(node.connectionId, node.database, node.schema, node.catalog, sql);
+        const tabId = queryStore.createTab(node.connectionId, node.database, undefined, "query", node.schema, undefined, node.catalog, { forceWordWrap: true, queryConsole: true });
+        queryStore.updateSql(tabId, sql);
         return;
       }
-      queryStore.createTab(node.connectionId, node.database, undefined, "query", node.schema, undefined, node.catalog);
+      queryStore.createTab(node.connectionId, node.database, undefined, "query", node.schema, undefined, node.catalog, { queryConsole: true });
       return;
     }
     const connection = connectionStore.getConfig(node.connectionId);
     if (!connection) return;
     const options = await getDatabaseOptions(node.connectionId);
-    queryStore.createTab(node.connectionId, resolveDefaultDatabase(connection, options), undefined, "query", connection.default_schema);
+    queryStore.createTab(node.connectionId, resolveDefaultDatabase(connection, options), undefined, "query", connection.default_schema, undefined, undefined, { queryConsole: true });
   } catch (e: any) {
     toast(t("connection.connectFailed", { message: translateBackendError(t, e) }), 5000);
     openDriverStoreForInstallError(e?.message || String(e));

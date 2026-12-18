@@ -2289,6 +2289,7 @@ async function saveTabForCloseAll(tabId: string): Promise<boolean> {
   try {
     const saved = await savedSqlStore.saveFile({
       id: existing?.id,
+      queryConsole: tab.queryConsole,
       connectionId: target.connectionId,
       folderId: existing?.folderId,
       name: existing?.name || defaultSavedSqlName(tab.title),
@@ -2518,6 +2519,7 @@ async function confirmSaveSqlToLibrary() {
     try {
       const saved = await savedSqlStore.saveFile({
         id: tab.savedSqlId,
+        queryConsole: tab.queryConsole,
         connectionId: target.connectionId,
         folderId: selectedSaveSqlFolderId(),
         name: saveName,
@@ -2954,7 +2956,7 @@ async function newQuery() {
     includeDatabaseName: settingsStore.editorSettings.generateSqlIncludeDatabaseName,
     quoteIdentifiers: settingsStore.editorSettings.generateSqlQuoteIdentifiers,
   });
-  const tabId = queryStore.createTab(conn.id, target.database, undefined, "query", target.schema, initialSql, target.catalog);
+  const tabId = queryStore.createTab(conn.id, target.database, undefined, "query", target.schema, initialSql, target.catalog, { queryConsole: true });
   if (initialSql) {
     const prefilledTab = queryStore.tabs.find((t) => t.id === tabId);
     if (prefilledTab) {
@@ -3033,7 +3035,7 @@ async function openConnectionQuery(connectionId: string) {
     }
     return;
   }
-  const tabId = queryStore.createTab(connectionId, initialTarget.database);
+  const tabId = queryStore.createTab(connectionId, initialTarget.database, undefined, "query", undefined, undefined, undefined, { queryConsole: true });
   try {
     await connectionStore.ensureConnected(connectionId);
     const options = await getDatabaseOptions(connectionId);

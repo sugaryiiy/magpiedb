@@ -20,6 +20,7 @@ interface SavedSqlState {
 }
 
 interface SaveFileInput {
+  queryConsole?: boolean;
   id?: string;
   connectionId: string;
   folderId?: string;
@@ -411,6 +412,7 @@ export const useSavedSqlStore = defineStore("savedSql", () => {
         }
       : {
           id: uuid(),
+          ...(input.queryConsole ? { queryConsole: true } : {}),
           connectionId: input.connectionId,
           catalog,
           folderId: input.folderId || undefined,
