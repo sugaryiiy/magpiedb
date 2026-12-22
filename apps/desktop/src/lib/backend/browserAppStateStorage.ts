@@ -1,3 +1,4 @@
+import { BACKGROUND_IMAGE_STORAGE_LIMIT_BYTES, isLocalBackgroundPath } from "@/lib/app/appBackgroundImage";
 import { safeLocalStorageGet, safeLocalStorageRemove, safeLocalStorageSet } from "@/lib/backend/safeStorage";
 
 const DB_NAME = "dbx-app-state";
@@ -109,4 +110,29 @@ export async function saveBrowserAppState(key: string, value: unknown): Promise<
   }
   if (safeLocalStorageSet(fallbackKey(key), JSON.stringify(stored))) return;
   throw new Error(`Failed to persist browser app state: ${key}`);
+}
+
+// Keep image bytes out of settings, sync payloads and localStorage. ArrayBuffer
+// works in WebViews that cannot structured-clone File objects into IndexedDB.
+export async function saveBackgroundImage(path: string, file: File): Promise<void> {
+  if (!isLocalBackgroundPath(path) || !file.size || file.size > BACKGROUND_IMAGE_STORAGE_LIMIT_BYTES) throw new Error("Invalid background image");
+  const bytes = await file.arrayBuffer();
+  const result = await withStore("readwrite", (store) => store.put(bytes, path));
+  if (result === null) throw new Error("Local image storage unavailable");
+}
+
+export async function readBackgroundImage(path: string): Promise<Blob> {
+  if (!isLocalBackgroundPath(path)) throw new Error("Unknown background image");
+  const bytes = await withStore("readonly", (store) => store.get(path));
+  if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength) throw new Error("Background image missing");
+  return new Blob([bytes]);
+}
+
+export async function checkBackgroundImage(path: string): Promise<boolean> {
+  return isLocalBackgroundPath(path) && (await withStore("readonly", (store) => store.count(path))) === 1;
+}
+
+export async function clearBackgroundImage(path: string): Promise<void> {
+  if (!isLocalBackgroundPath(path)) return;
+  await withStore("readwrite", (store) => store.delete(path));
 }

@@ -508,6 +508,7 @@ export function useDataGridColumnLayout(options: {
   visibleColumnIndexes: MaybeRefOrGetter<readonly number[]>;
   renderedColumnWidths: MaybeRefOrGetter<readonly number[]>;
   scrollLeft: MaybeRefOrGetter<number>;
+  transparentRowNumbers?: MaybeRefOrGetter<boolean>;
   viewportWidth: MaybeRefOrGetter<number>;
   rowNumberWidth: MaybeRefOrGetter<number>;
   bufferPx?: number;
@@ -577,12 +578,17 @@ export function useDataGridColumnLayout(options: {
     return Math.max(0, (renderedColumnOffsets.value[nonFrozenStart] ?? 0) - (renderedColumnOffsets.value[frozen] ?? 0));
   });
 
-  function renderedColumnStyle(visibleColIdx: number) {
+  function renderedColumnStyle(visibleColIdx: number, previewOffset = 0) {
     const style: Record<string, string | number> = { width: `var(--col-w-${visibleColIdx})` };
     if (visibleColIdx < frozenColumnCount.value) {
       style.position = "sticky";
       style.left = `${columnContentOffsetLeft(visibleColIdx)}px`;
       style.zIndex = 10;
+    } else if (toValue(options.transparentRowNumbers)) {
+      // Only clip the left edge. Expanded editors can extend past the other
+      // three edges. With no horizontal scroll the variable is unset (none).
+      const left = (renderedColumnOffsets.value[visibleColIdx] ?? 0) + previewOffset;
+      style.clipPath = `inset(-100vh -100vw -100vh calc(var(--grid-scroll-left) - ${left}px))`;
     }
     return style;
   }
@@ -985,8 +991,8 @@ export function useDataGridColumnLayout(options: {
   }
 
   function columnHeaderStyle(visibleColIdx: number) {
-    const style = renderedColumnStyle(visibleColIdx);
     const offset = columnHeaderPreviewOffset(visibleColIdx);
+    const style = renderedColumnStyle(visibleColIdx, offset);
     // 冻结列头需要更高 z-index（与列头行号 z-20 一致）以覆盖非冻结列头
     if (visibleColIdx < frozenColumnCount.value) {
       (style as Record<string, string | number>).zIndex = 20;

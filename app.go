@@ -23,16 +23,17 @@ import (
 // App exposes native desktop capabilities only. Database operations continue
 // through the shared Go HTTP handler inside Wails' in-process asset server.
 type App struct {
-	ctx           context.Context
-	alwaysOnTop   atomic.Bool
-	frontendReady atomic.Bool
-	trayVisible   atomic.Bool
-	backend       http.Handler
-	saveDialog    func(runtime.SaveDialogOptions) (string, error)
-	fileOnce      sync.Once
-	fileGrants    *desktopfiles.Grants
-	updateOnce    sync.Once
-	updates       *updater.Service
+	ctx            context.Context
+	alwaysOnTop    atomic.Bool
+	windowTopInset atomic.Int32
+	frontendReady  atomic.Bool
+	trayVisible    atomic.Bool
+	backend        http.Handler
+	saveDialog     func(runtime.SaveDialogOptions) (string, error)
+	fileOnce       sync.Once
+	fileGrants     *desktopfiles.Grants
+	updateOnce     sync.Once
+	updates        *updater.Service
 }
 
 func desktopAPI(next http.Handler) http.Handler {
@@ -51,16 +52,23 @@ func desktopAPI(next http.Handler) http.Handler {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	installTray(a)
+	observeWindowTopInset(a)
 }
 
 type WindowState struct {
-	Maximized   bool `json:"maximized"`
-	Fullscreen  bool `json:"fullscreen"`
-	AlwaysOnTop bool `json:"alwaysOnTop"`
+	Maximized   bool  `json:"maximized"`
+	Fullscreen  bool  `json:"fullscreen"`
+	AlwaysOnTop bool  `json:"alwaysOnTop"`
+	TopInset    int32 `json:"topInset"`
 }
 
 func (a *App) GetWindowState() WindowState {
-	return WindowState{runtime.WindowIsMaximised(a.ctx), runtime.WindowIsFullscreen(a.ctx), a.alwaysOnTop.Load()}
+	return WindowState{
+		Maximized:   runtime.WindowIsMaximised(a.ctx),
+		Fullscreen:  runtime.WindowIsFullscreen(a.ctx),
+		AlwaysOnTop: a.alwaysOnTop.Load(),
+		TopInset:    a.windowTopInset.Load(),
+	}
 }
 func (a *App) Minimize()       { runtime.WindowMinimise(a.ctx) }
 func (a *App) ToggleMaximize() { runtime.WindowToggleMaximise(a.ctx) }

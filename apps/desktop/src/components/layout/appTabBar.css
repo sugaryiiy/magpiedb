@@ -1384,6 +1384,15 @@ html.dbx-legacy-webview .vertical-tab-layout .app-tab-pill:not(.tab-group-tab)[d
   pointer-events: none;
 }
 
+/* The classic layout adds an inline inset shadow under the workbench indicator. */
+.dbx-workbench .app-tab-bar:not(.vertical-tab-layout) [data-settings-page-tab][data-active-tab="true"] {
+  box-shadow: none !important;
+}
+
+.dbx-workbench .app-tab-bar:not(.vertical-tab-layout) [data-settings-page-tab][data-active-tab="true"]::before {
+  opacity: 0.4;
+}
+
 .dbx-workbench .app-tab-bar:not(.vertical-tab-layout)[data-placement="bottom"] .app-tab-pill[data-active-tab="true"]::before {
   top: -0.5px;
   bottom: auto;

@@ -346,7 +346,7 @@ async function changeCatalog(selectedCatalog: string) {
   display: flex;
   flex: 0 0 auto;
   min-width: 0;
-  min-height: 32px;
+  min-height: var(--workbench-context-height, 32px);
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 8px;

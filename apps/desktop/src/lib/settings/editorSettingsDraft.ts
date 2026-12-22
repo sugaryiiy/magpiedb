@@ -80,6 +80,7 @@ export const EDITOR_SETTINGS_DRAFT_KEYS = [
   "dataGridCrosshairHighlight",
   "dataGridStripedRows",
   "dataGridZebraRowBg",
+  "dataGridSelectedRowBg",
   "pageSize",
   "tableOpenPageSize",
   "tableOpenSortMode",

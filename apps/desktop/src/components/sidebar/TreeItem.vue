@@ -1846,12 +1846,15 @@ function onKeydown(event: KeyboardEvent) {
 <style>
 .tree-item-row,
 .tree-table-search-control {
+  height: var(--sidebar-row-height, 28px);
+  min-height: var(--sidebar-row-height, 28px);
+  padding-block: 0;
   font-family: var(--workbench-font-ui, inherit);
   color: var(--workbench-text, var(--foreground));
 }
 
 /* Retain the user's sidebar font size; weight and secondary text establish
-   hierarchy without changing the virtual tree's fixed 28px row geometry. */
+   hierarchy without changing the virtual tree's measured row geometry. */
 .tree-connection-label {
   color: var(--workbench-text, var(--foreground));
   font-weight: var(--workbench-font-weight-heading, 600);

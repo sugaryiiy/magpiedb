@@ -48,8 +48,8 @@ const status = computed(() => (props.cancelling ? t("workbenchLayout.cancelling"
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: 0 0 30px;
-  height: 30px;
+  flex: 0 0 var(--workbench-status-height, 30px);
+  height: var(--workbench-status-height, 30px);
   min-width: 0;
   padding: 0 10px;
   border-top: 1px solid var(--workbench-border);

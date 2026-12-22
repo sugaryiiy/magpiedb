@@ -67,7 +67,9 @@ export interface DrawCanvasDataGridOptions {
   devicePixelSize?: CanvasDevicePixelSize | null;
   isDark: boolean;
   styleKey?: string;
+  wallpaper?: boolean;
   rowCount: number;
+  rowHeight?: number;
   rowAt: (rowIndex: number) => CanvasDataGridRow | undefined;
   renderedColumnWidths: number[];
   renderedColumnOffsets?: number[];
@@ -106,6 +108,7 @@ export interface DrawCanvasDataGridOptions {
   stripedRows?: boolean;
   zebraStriping?: boolean;
   zebraRowBg?: string;
+  rowHighlight?: { background: string; foreground: string };
   /** 行号栏取值：`view` = 当前视图序号（默认，与筛选前一致），`source` = 筛选前的原始行号 */
   rowNumberMode?: "view" | "source";
 }
@@ -270,11 +273,11 @@ function alignCanvasPixel(value: number, dpr: number): number {
   return Math.round(value * dpr) / dpr;
 }
 
-function drawBooleanCheckbox(ctx: CanvasRenderingContext2D, options: { drawX: number; y: number; colWidth: number; scaleX: number; scaleY: number; theme: DataGridPaintTheme; checked: boolean }): void {
-  const { drawX, y, colWidth, scaleX, scaleY, theme, checked } = options;
+function drawBooleanCheckbox(ctx: CanvasRenderingContext2D, options: { drawX: number; y: number; rowHeight: number; colWidth: number; scaleX: number; scaleY: number; theme: DataGridPaintTheme; checked: boolean }): void {
+  const { drawX, y, rowHeight, colWidth, scaleX, scaleY, theme, checked } = options;
   const size = BOOLEAN_CHECKBOX_SIZE;
   const boxX = alignCanvasPixel(drawX + (colWidth - size) / 2, scaleX);
-  const boxY = alignCanvasPixel(y + (CANVAS_DATA_GRID_ROW_HEIGHT - size) / 2, scaleY);
+  const boxY = alignCanvasPixel(y + (rowHeight - size) / 2, scaleY);
   ctx.lineWidth = 1;
   if (checked) {
     ctx.fillStyle = theme.primary;
@@ -354,6 +357,7 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
     isDark,
     styleKey,
     rowCount,
+    rowHeight = CANVAS_DATA_GRID_ROW_HEIGHT,
     rowAt,
     renderedColumnWidths,
     renderedColumnOffsets,
@@ -422,11 +426,15 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
 
   const scrollTop = scroller.scrollTop;
   const scrollLeft = scroller.scrollLeft;
-  const firstRow = Math.max(0, Math.floor(scrollTop / CANVAS_DATA_GRID_ROW_HEIGHT));
-  const lastRow = Math.min(rowCount - 1, Math.ceil((scrollTop + height) / CANVAS_DATA_GRID_ROW_HEIGHT));
+  const firstRow = Math.max(0, Math.floor(scrollTop / rowHeight));
+  const lastRow = Math.min(rowCount - 1, Math.ceil((scrollTop + height) / rowHeight));
 
-  ctx.fillStyle = theme.background;
-  ctx.fillRect(0, 0, width, height);
+  // The workbench paints the wallpaper once behind the viewport. Keep the
+  // solid theme color for frozen columns and checkbox glyphs.
+  if (!options.wallpaper) {
+    ctx.fillStyle = theme.background;
+    ctx.fillRect(0, 0, width, height);
+  }
   ctx.font = normalFont;
   ctx.textBaseline = "middle";
 
@@ -443,12 +451,12 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
   const paintSearchMatches = !isScrolling && searchMatchKeys.size > 0;
   const rowNumberBorderX = crispCanvasLine(rowNumberWidth - 1, scaleX);
   const rowNumberTextX = alignCanvasPixel(Math.max(0, rowNumberWidth - 1) / 2, scaleX);
-  const rowTextOffsetY = alignCanvasPixel(CANVAS_DATA_GRID_ROW_HEIGHT / 2, scaleY);
+  const rowTextOffsetY = alignCanvasPixel(rowHeight / 2, scaleY);
 
   for (let rowIndex = firstRow; rowIndex <= lastRow; rowIndex++) {
     const item = rowAt(rowIndex);
     if (!item) continue;
-    const y = rowIndex * CANVAS_DATA_GRID_ROW_HEIGHT - scrollTop;
+    const y = rowIndex * rowHeight - scrollTop;
     const rowIsActive = isRowActive(item.displayIndex);
     const rowSelectionVisual = rowCellsUseSelectionVisual(item.id);
 
@@ -458,30 +466,39 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       zebraStriping,
       zebraRowBg,
     });
-    const rowFill = resolveCanvasDataGridRowFill(theme, rowBase, {
-      isActive: rowIsActive,
-      isDeleted: item.isDeleted,
-      isSelected: rowSelectionVisual,
-    });
-    const rowBorderY = crispCanvasLine(y + CANVAS_DATA_GRID_ROW_HEIGHT - 1, scaleY);
+    const highlight = (rowIsActive || rowSelectionVisual) && !item.isDeleted ? options.rowHighlight : undefined;
+    const rowFill =
+      highlight?.background ??
+      resolveCanvasDataGridRowFill(theme, rowBase, {
+        isActive: rowIsActive,
+        isDeleted: item.isDeleted,
+        isSelected: rowSelectionVisual,
+      });
+    const rowBorderY = crispCanvasLine(y + rowHeight - 1, scaleY);
     ctx.globalAlpha = item.isDeleted ? 0.7 : 1;
-    ctx.fillStyle = rowFill;
-    ctx.fillRect(0, y, width, CANVAS_DATA_GRID_ROW_HEIGHT);
+    if (!options.wallpaper || highlight || rowFill !== theme.background) {
+      ctx.fillStyle = rowFill;
+      ctx.fillRect(0, y, width, rowHeight);
+    }
 
     // 十字行高亮：叠在基础行色之上，但低于整行选中（rowSelectionVisual），
     // 也低于后续 drawCell 的脏格/搜索/选中格填充
-    if (crosshair?.rowCrosshair && item.displayIndex === crosshair.rowIndex && !rowSelectionVisual && !item.isDeleted) {
+    const showRowCrosshair = !highlight && crosshair?.rowCrosshair && item.displayIndex === crosshair.rowIndex && !rowSelectionVisual && !item.isDeleted;
+    if (showRowCrosshair) {
       ctx.fillStyle = theme.cellCrosshairRow;
-      ctx.fillRect(rowNumberWidth, y, width - rowNumberWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+      ctx.fillRect(rowNumberWidth, y, width - rowNumberWidth, rowHeight);
     }
 
     // 选区覆盖指示（Navicat 风格）：行落在选区范围内时行号淡色高亮；
     // 优先级低于行选中/状态色/活动行，与 DOM 的级联顺序一致
     const rowInSelection = !rowSelectionVisual && selectionRowCoverage && dataGridFrameCoversRow(selectionFrames, item.displayIndex);
+    // The row fill already spans the gutter. Only paint state overrides on
+    // top of it in wallpaper mode, so stripes continue through row numbers.
+    const defaultNumberFill = options.wallpaper ? null : theme.rowNumberDefault;
     const rowNumberFill = rowSelectionVisual
       ? theme.rowNumberSelected
       : item.status === "draft"
-        ? theme.rowNumberDefault
+        ? defaultNumberFill
         : item.status === "new"
           ? theme.rowNumberNew
           : item.status === "edited"
@@ -492,29 +509,31 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
                 ? theme.rowNumberActive
                 : rowInSelection
                   ? theme.cellSelected
-                  : theme.rowNumberDefault;
-    ctx.fillStyle = rowNumberFill;
-    ctx.fillRect(0, y, rowNumberWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+                  : defaultNumberFill;
+    if (!highlight && rowNumberFill !== null) {
+      ctx.fillStyle = rowNumberFill;
+      ctx.fillRect(0, y, rowNumberWidth, rowHeight);
+    }
     // 与 DOM 的 .data-grid-row-number--selected 对齐：选中行号左侧 3px 蓝色条
     if (rowSelectionVisual) {
       ctx.fillStyle = theme.cellSelectedBorder;
-      ctx.fillRect(0, y, 3, CANVAS_DATA_GRID_ROW_HEIGHT);
+      ctx.fillRect(0, y, 3, rowHeight);
     }
     ctx.strokeStyle = theme.border;
     ctx.beginPath();
     ctx.moveTo(rowNumberBorderX, y);
-    ctx.lineTo(rowNumberBorderX, y + CANVAS_DATA_GRID_ROW_HEIGHT);
+    ctx.lineTo(rowNumberBorderX, y + rowHeight);
     ctx.stroke();
 
     // 与 DOM 对齐：选中行号文字用前景色
     const rowNumberText = item.status === "new" ? theme.rowNumberTextNew : item.status === "edited" ? theme.rowNumberTextEdited : item.status === "deleted" ? theme.rowNumberTextDeleted : rowSelectionVisual ? theme.foreground : theme.rowNumberTextClean;
-    ctx.fillStyle = rowNumberText;
+    ctx.fillStyle = highlight?.foreground ?? rowNumberText;
     ctx.font = item.status === "new" || item.status === "edited" || item.status === "draft" ? semiboldFont : normalFont;
     ctx.textAlign = "center";
     const textY = alignCanvasPixel(y + rowTextOffsetY, scaleY);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, y, rowNumberWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+    ctx.rect(0, y, rowNumberWidth, rowHeight);
     ctx.clip();
     ctx.fillText(
       resolveDataGridRowNumberLabel({
@@ -554,34 +573,35 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       if (cellPaintWidth <= 0) return;
 
       // 十字列高亮：整列覆盖，叠在行底色之上；脏格/搜索/选中格填充在其后绘制，优先级更高
-      if (crosshair?.columnCrosshair && visibleColIdx === crosshair.visibleColIdx && !selectedFillVisual && !item.isDeleted) {
+      const showColumnCrosshair = crosshair?.columnCrosshair && visibleColIdx === crosshair.visibleColIdx && !selectedFillVisual && !item.isDeleted;
+      if (showColumnCrosshair) {
         ctx.fillStyle = theme.cellCrosshairCol;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
 
       if (isDirtyCell && !selectedFillVisual) {
         ctx.fillStyle = theme.cellDirty;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
-      if (hoverCell?.rowIndex === item.displayIndex && hoverCell.visibleColIdx === visibleColIdx && !isScrolling && !isSearchMatch && !isCurrentSearchMatch && !isDirtyCell && cellCanHover(item, actualColIdx)) {
+      if (!highlight && hoverCell?.rowIndex === item.displayIndex && hoverCell.visibleColIdx === visibleColIdx && !isScrolling && !isSearchMatch && !isCurrentSearchMatch && !isDirtyCell && cellCanHover(item, actualColIdx)) {
         ctx.fillStyle = theme.cellHover;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
       if (selectedCell && !item.isDeleted && !isDirtyCell) {
         ctx.fillStyle = theme.cellSelectedSingle;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
       if (selectedFillVisual && isDirtyCell) {
         ctx.fillStyle = theme.cellSelectedDirty;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
       if (isSearchMatch) {
         ctx.fillStyle = searchFill;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
       if (isCurrentSearchMatch) {
         ctx.fillStyle = currentSearchFill;
-        ctx.fillRect(clippedX, y, cellPaintWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(clippedX, y, cellPaintWidth, rowHeight);
       }
 
       ctx.strokeStyle = theme.border;
@@ -592,7 +612,7 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
 
       ctx.save();
       ctx.beginPath();
-      ctx.rect(clippedX, y, Math.min(cellPaintWidth, width - clippedX), CANVAS_DATA_GRID_ROW_HEIGHT);
+      ctx.rect(clippedX, y, Math.min(cellPaintWidth, width - clippedX), rowHeight);
       ctx.clip();
       const value = item.data[actualColIdx];
       const isNullCell = isNullValue?.(value) ?? value === null;
@@ -615,7 +635,8 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
         isDirty: isDirtyCell,
         isDeleted: item.isDeleted,
       });
-      const cellTextColor = textRole === "muted" ? theme.mutedForeground : textRole === "type" ? dataGridTypeForeground(theme, typeKind) : theme.foreground;
+      const highlightText = highlight && !selectedCell && !isDirtyCell && !isSearchMatch && !isCurrentSearchMatch && !showColumnCrosshair;
+      const cellTextColor = highlightText ? highlight.foreground : textRole === "muted" ? theme.mutedForeground : textRole === "type" ? dataGridTypeForeground(theme, typeKind) : theme.foreground;
       ctx.textAlign = isBooleanNullCell ? "center" : isRightAlign ? "right" : "left";
       ctx.fillStyle = cellTextColor;
       ctx.font = isNullCell ? italicFont : tabularFont;
@@ -623,10 +644,10 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       const reservedWidth = rightAlignedActionCell?.rowIndex === item.displayIndex && rightAlignedActionCell.visibleColIdx === visibleColIdx ? rightAlignedActionCell.reservedWidth : 0;
       const { textAnchorX, maxWidth: cellMaxWidth } = resolveCanvasCellTextLayout({ drawX, colWidth, dpr: scaleX, isRightAlign, reservedWidth });
       if (shouldRenderBooleanCheckbox) {
-        drawBooleanCheckbox(ctx, { drawX, y, colWidth, scaleX, scaleY, theme, checked: normalizeBooleanCellValue(value) === true });
+        drawBooleanCheckbox(ctx, { drawX, y, rowHeight, colWidth, scaleX, scaleY, theme, checked: normalizeBooleanCellValue(value) === true });
         if (item.isDeleted) {
           const boxX = alignCanvasPixel(drawX + (colWidth - BOOLEAN_CHECKBOX_SIZE) / 2, scaleX);
-          const strikeY = alignCanvasPixel(y + CANVAS_DATA_GRID_ROW_HEIGHT / 2, scaleY);
+          const strikeY = alignCanvasPixel(y + rowHeight / 2, scaleY);
           ctx.strokeStyle = cellTextColor;
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -658,7 +679,7 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       ctx.beginPath();
       const columnBorderX = crispCanvasLine(drawX + colWidth - 1, scaleX);
       ctx.moveTo(columnBorderX, y);
-      ctx.lineTo(columnBorderX, y + CANVAS_DATA_GRID_ROW_HEIGHT);
+      ctx.lineTo(columnBorderX, y + rowHeight);
       ctx.stroke();
 
       if (selectedBorderVisual && cellPaintWidth >= 2) {
@@ -684,7 +705,7 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       if (isCurrentSearchMatch) {
         ctx.strokeStyle = currentSearchBorder;
         ctx.lineWidth = 2;
-        ctx.strokeRect(clippedX + 1, y + 1, Math.max(0, cellPaintWidth - 2), CANVAS_DATA_GRID_ROW_HEIGHT - 2);
+        ctx.strokeRect(clippedX + 1, y + 1, Math.max(0, cellPaintWidth - 2), rowHeight - 2);
         ctx.lineWidth = 1;
       }
     };
@@ -710,15 +731,15 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       // 注意：rowBase 在浅色主题下可能是 color-mix(..., transparent) 半透明色，
       // 单次半透明填充无法遮挡文字，需先填不透明底再叠加半透明色调
       ctx.fillStyle = theme.background;
-      ctx.fillRect(rowNumberWidth, y, frozenWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+      ctx.fillRect(rowNumberWidth, y, frozenWidth, rowHeight);
       if (rowFill !== theme.background) {
         ctx.fillStyle = rowFill;
-        ctx.fillRect(rowNumberWidth, y, frozenWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(rowNumberWidth, y, frozenWidth, rowHeight);
       }
       // 冻结区会重绘底色遮挡第一轮溢入内容，需在此重绘十字行底色保持一致
-      if (crosshair?.rowCrosshair && item.displayIndex === crosshair.rowIndex && !rowSelectionVisual && !item.isDeleted) {
+      if (showRowCrosshair) {
         ctx.fillStyle = theme.cellCrosshairRow;
-        ctx.fillRect(rowNumberWidth, y, frozenWidth, CANVAS_DATA_GRID_ROW_HEIGHT);
+        ctx.fillRect(rowNumberWidth, y, frozenWidth, rowHeight);
       }
       // 绘制冻结列的每个单元格（x 坐标不受 scrollLeft 影响）
       for (let fcIdx = 0; fcIdx < frozenColumnCount; fcIdx++) {
@@ -770,8 +791,8 @@ export function drawCanvasDataGrid(options: DrawCanvasDataGridOptions): boolean 
       const minRightX = frame.endCol + 1 > frozenColumnCount ? frozenRight : rowNumberWidth;
       const left = Math.min(Math.max(columnEdgeX(frame.startCol), minX), width);
       const right = Math.min(Math.max(columnEdgeX(frame.endCol + 1), minRightX), width);
-      const top = Math.min(Math.max(frame.startRow * CANVAS_DATA_GRID_ROW_HEIGHT - scrollTop, 0), height);
-      const bottom = Math.min(Math.max((frame.endRow + 1) * CANVAS_DATA_GRID_ROW_HEIGHT - scrollTop, 0), height);
+      const top = Math.min(Math.max(frame.startRow * rowHeight - scrollTop, 0), height);
+      const bottom = Math.min(Math.max((frame.endRow + 1) * rowHeight - scrollTop, 0), height);
       if (right - left < 2 || bottom - top < 2) continue;
       ctx.strokeRect(left + 1, top + 1, right - left - 2, bottom - top - 2);
     }

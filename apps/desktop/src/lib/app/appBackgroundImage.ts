@@ -1,3 +1,8 @@
+import type { ComputedRef, InjectionKey } from "vue";
+
+// A configured file can be unavailable. Only expose the wallpaper once it is ready.
+export const ACTIVE_WALLPAPER: InjectionKey<ComputedRef<boolean>> = Symbol("activeWallpaper");
+
 export const BACKGROUND_IMAGE_STORAGE_LIMIT_BYTES = 20 * 1024 * 1024;
 
 export const BACKGROUND_IMAGE_MIN_OPACITY = 0.05;
@@ -72,10 +77,11 @@ export function backgroundImageFileExtension(fileName: string): string | null {
  * its natural size, tile repeats it. Blur always scales the layer slightly
  * so blurred edges never reveal transparent margins.
  */
-export function backgroundImageStyle(settings: Pick<BackgroundImageSettings, "displayMode" | "blur">, objectUrl: string | null): Record<string, string> {
-  if (!objectUrl) return {};
-  const style: Record<string, string> = { backgroundImage: `url("${objectUrl}")` };
-  switch (settings.displayMode) {
+export function backgroundImageStyle(settings: Pick<BackgroundImageSettings, "displayMode" | "blur"> & { filePath?: string | null }, objectUrl: string | null): Record<string, string> {
+  const preset = backgroundPreset(settings.filePath ?? null);
+  if (!objectUrl && !preset) return {};
+  const style: Record<string, string> = { backgroundImage: preset?.image ?? `url("${objectUrl}")` };
+  switch (preset ? "fill" : settings.displayMode) {
     case "fit":
       style.backgroundSize = "contain";
       style.backgroundPosition = "center";
@@ -193,3 +199,37 @@ export function surfaceColorWithAlpha(color: string, alpha: number): string | nu
   }
   return null;
 }
+
+// Only bundled CSS is accepted as a preset. Persist the ID, never a CSS value.
+export const BACKGROUND_PRESETS = [
+  {
+    id: "preset:mist",
+    label: "settings.wallpaperMist",
+    image: "radial-gradient(ellipse 76% 85% at 5% 100%, #a4dacf, transparent 92%), radial-gradient(ellipse 60% 80% at 78% 5%, #ffdfad, transparent 94%), linear-gradient(125deg, #4c8a96, #d2ece1 49%, #41737b)",
+  },
+  {
+    id: "preset:dusk",
+    label: "settings.wallpaperDusk",
+    image: "radial-gradient(ellipse 74% 72% at 25% 100%, #f9986c, transparent 94%), radial-gradient(ellipse 60% 100% at 95% 10%, #55579e, transparent 93%), linear-gradient(155deg, #ffdfb7, #df869a 52%, #7a508e)",
+  },
+  {
+    id: "preset:aurora",
+    label: "settings.wallpaperAurora",
+    image: "radial-gradient(ellipse 82% 55% at 16% 104%, #428eef, transparent 93%), radial-gradient(ellipse 43% 130% at 74% -20%, #64f5cb, transparent 91%), linear-gradient(128deg, #172343, #236985 48%, #25205d)",
+  },
+  {
+    id: "preset:iris",
+    label: "settings.wallpaperIris",
+    image: "radial-gradient(ellipse 75% 75% at 80% 110%, #6877ee, transparent 95%), radial-gradient(ellipse 75% 75% at 8% -16%, #faecff, transparent 99%), linear-gradient(135deg, #677bd4, #c9a9ee 48%, #f5cced)",
+  },
+] as const;
+
+export function backgroundPreset(filePath: string | null) {
+  return BACKGROUND_PRESETS.find((preset) => preset.id === filePath);
+}
+
+export function isLocalBackgroundPath(path: string | null): path is string {
+  return !!path && /^wallpaper:[a-f0-9-]{36}$/i.test(path);
+}
+
+export type BackgroundDraftFile = { path: string; file: File };

@@ -1,3 +1,4 @@
+import { restoredDataGridScrollTop, type DataGridViewport } from "@/lib/dataGrid/dataGridViewStateCache";
 import { joinedSaveOptions } from "@/lib/dataGrid/joinedRowChanges";
 import { ref, shallowRef, triggerRef, computed, nextTick, watch, getCurrentInstance, onActivated, onBeforeUnmount, onDeactivated, onMounted, toRaw, type ComputedRef, type Ref } from "vue";
 import * as api from "@/lib/backend/api";
@@ -163,6 +164,7 @@ export interface UseDataGridEditorOptions {
   pageSize: Ref<number>;
   currentPage: Ref<number>;
   cacheKey?: ComputedRef<string | undefined>;
+  rowHeight?: ComputedRef<number | undefined>;
   /** 保存成功后结果负载被原地修改时通知宿主，使缓存的字节估算失效。 */
   onResultPayloadMutated?: () => void;
   refreshSavedRows?: (request: { dirtyRows: ReadonlyMap<number, ReadonlyMap<number, CellValue>>; columns: readonly string[]; rows: readonly (readonly CellValue[])[] }) => Promise<boolean>;
@@ -181,7 +183,7 @@ interface PendingChangesSnapshot {
   editingCell?: { rowId: number; col: number } | null;
   editValue?: string;
   transactionActive?: boolean;
-  scroll?: { top: number; left: number };
+  scroll?: DataGridViewport;
   // True only when this snapshot was written because the user navigated away from
   // this grid's own tab. A scroll-only snapshot may be replayed on remount only
   // with that provenance (#8524); every other remount reason — refresh,
@@ -606,27 +608,28 @@ export function useDataGridEditor(options: UseDataGridEditorOptions) {
     const top = Math.max(0, el.scrollTop);
     const left = Math.max(0, el.scrollLeft);
     if (top === 0 && left === 0) return undefined;
-    return { top, left };
+    return { top, left, rowHeight: options.rowHeight?.value };
   }
 
   function applyScrollPosition(scroll: PendingChangesSnapshot["scroll"] | undefined) {
     if (!scroll) return;
     const restoreScroll = () => {
+      const top = restoredDataGridScrollTop(scroll, options.rowHeight?.value);
       const scroller = scrollerRef.value;
       if (scroller && !(scroller instanceof HTMLElement)) {
-        scroller.scrollToPosition?.(scroll.top);
+        scroller.scrollToPosition?.(top);
       }
       const el = getScrollerElement();
       if (!el) return;
-      el.scrollTo?.({ top: scroll.top, left: scroll.left });
-      el.scrollTop = scroll.top;
+      el.scrollTo?.({ top, left: scroll.left });
+      el.scrollTop = top;
       el.scrollLeft = scroll.left;
     };
     restoreScrollAcrossFrames(restoreScroll);
   }
 
   function recordScrollPosition(scroll = readScrollPosition()) {
-    pendingScrollRestore = scroll;
+    pendingScrollRestore = scroll && { ...scroll, rowHeight: options.rowHeight?.value };
     const k = cacheKey?.value;
     if (!k || typeof window === "undefined") return;
     if (saveScrollSnapshotTimer) window.clearTimeout(saveScrollSnapshotTimer);

@@ -758,12 +758,12 @@ function onExecuteInNewResultTabClick(event: MouseEvent) {
 .workbench-editor-actions {
   display: flex;
   min-width: 0;
-  min-height: 44px;
+  min-height: var(--workbench-actions-height, 44px);
   align-items: center;
   gap: 6px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 6px 12px;
+  padding: var(--workbench-action-padding, 6px) 12px;
   scrollbar-width: thin;
 }
 .workbench-action-group {

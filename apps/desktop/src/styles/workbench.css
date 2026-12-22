@@ -3,6 +3,7 @@
  * by their respective components. Variables are also available to menus
  * portaled under body; visual rules remain scoped to the workbench. */
 :root,
+.dbx-theme-preview,
 .dbx-workbench {
   /* Blueprint workbench: paper surfaces, ink text, gray-step accents. */
   --workbench-chrome: #fafaf8;
@@ -31,6 +32,7 @@
   --workbench-danger: #000000;
 }
 :root.dark,
+.dbx-theme-preview.dark,
 .dark .dbx-workbench,
 .dbx-workbench.dark {
   /* Ink variant: same gray steps, inverted. */
@@ -54,6 +56,63 @@
   --workbench-warning: #a3a3a3;
   --workbench-danger: #ffffff;
 }
+
+/* Density changes vertical spacing only. Virtual lists derive their pixel
+ * offsets from the same preference in useTheme. */
+:root[data-ui-density="compact"] {
+  --workbench-toolbar-height: 40px;
+  --workbench-actions-height: 36px;
+  --workbench-action-padding: 3px;
+  --workbench-context-height: 28px;
+  --workbench-status-height: 24px;
+  --workbench-dock-gap: 4px;
+}
+:root[data-ui-density="comfortable"] {
+  --workbench-toolbar-height: 58px;
+  --workbench-actions-height: 52px;
+  --workbench-action-padding: 10px;
+  --workbench-context-height: 38px;
+  --workbench-status-height: 36px;
+  --workbench-dock-gap: 14px;
+}
+
+/* Preserve the original monochrome frame for Pearl. Re-resolve aliases on
+ * previews and on the frame as well as the root (portaled menus). */
+.dbx-theme-preview[data-theme-palette="pearl"]:not(.dark) {
+  --workbench-surface: #fff;
+}
+:is(:root, .dbx-theme-preview)[data-theme-palette]:not([data-theme-palette="pearl"]),
+:root[data-theme-palette]:not([data-theme-palette="pearl"]) .dbx-workbench {
+  --workbench-chrome: var(--dbx-chrome);
+  --workbench-sidebar: var(--sidebar);
+  --workbench-rail: var(--sidebar);
+  --workbench-status: var(--dbx-chrome);
+  --workbench-surface: var(--background);
+  --workbench-border: var(--border);
+  --workbench-grid-line: var(--border);
+  --workbench-text: var(--foreground);
+  --workbench-secondary: var(--secondary-foreground);
+  --workbench-muted: var(--muted-foreground);
+  --workbench-accent: var(--primary);
+  --workbench-accent-soft: var(--secondary);
+  --workbench-hover: var(--sidebar-accent);
+  --workbench-selection: var(--accent);
+  --workbench-selection-strong: var(--accent);
+  --workbench-header: var(--dbx-sidebar-header);
+  --workbench-success: var(--success);
+  --workbench-warning: var(--warning);
+  --workbench-danger: var(--destructive);
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  :is(:root, .dbx-theme-preview)[data-theme-palette]:not([data-theme-palette="pearl"]),
+  :root[data-theme-palette]:not([data-theme-palette="pearl"]) .dbx-workbench {
+    --workbench-grid-line: color-mix(in srgb, var(--border) 65%, transparent);
+    --workbench-accent-soft: color-mix(in srgb, var(--primary) 9%, var(--background));
+    --workbench-selection: color-mix(in srgb, var(--primary) 16%, var(--background));
+    --workbench-selection-strong: color-mix(in srgb, var(--primary) 25%, var(--background));
+  }
+}
+
 .dbx-workbench {
   background-color: var(--workbench-surface);
   color: var(--workbench-text);
@@ -64,8 +123,11 @@
 .dbx-workbench .workbench-panes { overflow: hidden; }
 .dbx-workbench .workbench-editor-stage { position: relative; }
 .dbx-workbench .workbench-tool-window { border-left: 1px solid var(--workbench-border); }
+/* The grip dots provide hover feedback without painting a full-height stripe. */
 .dbx-workbench .panel-resize-handle:hover,
-.dbx-workbench .panel-resize-handle:active { background-color: var(--workbench-accent); }
+.dbx-workbench .panel-resize-handle:active {
+  background: transparent;
+}
 
 .dbx-workbench .sql-editor-workspace,
 .dbx-workbench [data-shared-result-surface] {
@@ -83,6 +145,17 @@
   --data-grid-cell-hover-bg: var(--workbench-hover);
   --data-grid-row-number-selected-bg: var(--workbench-selection-strong);
   --data-grid-row-number-active-bg: var(--workbench-accent-soft);
+}
+
+:root[data-theme-palette]:not([data-theme-palette="pearl"]) .dbx-workbench [data-grid-root] {
+  --data-grid-header-fg: var(--workbench-text);
+  --data-grid-hover-bg: var(--workbench-hover);
+}
+:root[data-theme-palette]:not([data-theme-palette="pearl"]) .dbx-workbench [data-grid-root]:not(.data-grid--wallpaper) {
+  --data-grid-header-bg: var(--workbench-header);
+  --data-grid-toolbar-bg: var(--workbench-chrome);
+  --data-grid-row-muted-bg: var(--secondary);
+  --data-grid-row-number-default-bg: var(--data-grid-background);
 }
 
 .dbx-workbench [data-grid-root] .data-grid-header-row {
@@ -175,4 +248,79 @@
 }
 .dbx-workbench [data-grid-root] .data-grid-topbar-action-button[data-toolbar-action="rollback"]:not(:disabled) {
   color: var(--workbench-warning);
+}
+
+/* Paint the theme tint once across the entire window. Clear only the fixed
+ * panel surfaces so controls, active tabs and sticky rows retain their fill. */
+html.dbx-bg-active .dbx-workbench {
+  background-color: var(--background);
+}
+html.dbx-bg-active .dbx-workbench :is(
+  .workbench-toolbar,
+  .workbench-navigation-dock,
+  .app-sidebar-panel,
+  .sidebar-tool-window-header,
+  .connection-tree-search,
+  .sql-library-panel,
+  .workbench-panel-header,
+  .app-tab-bar,
+  .query-workspace-context,
+  .app-editor-toolbar,
+  .workbench-editor-stage,
+  .settings-page,
+  .settings-editor-live-preview,
+  .sql-editor-workspace,
+  .workbench-start,
+  .query-result-dock-header,
+  .workbench-status-bar
+) {
+  background-color: transparent;
+}
+/* Keep small labels readable against the wallpaper without tinting the page again. */
+@supports (color: color-mix(in srgb, red, blue)) {
+  html.dbx-bg-active .dbx-workbench .settings-page {
+    --muted-foreground: color-mix(in srgb, var(--workbench-muted) 65%, var(--foreground));
+  }
+}
+html.dbx-bg-active [data-query-editor-root] .cm-scroller {
+  background-color: transparent !important;
+}
+
+/* Keep the same fixed image under the editor and the results. Only back
+ * strongly visible images with an extra tint so small numbers stay legible. */
+html.dbx-bg-active .dbx-workbench [data-shared-result-surface] {
+  background-color: transparent;
+}
+html.dbx-bg-active .dbx-workbench [data-grid-root].data-grid--wallpaper {
+  --data-grid-row-muted-bg: rgba(0, 0, 0, 0.055);
+  --data-grid-header-bg: transparent;
+  --data-grid-toolbar-bg: transparent;
+  --data-grid-row-number-default-bg: transparent;
+  background-color: color-mix(in srgb, var(--background-solid) calc(100% * var(--grid-wallpaper-veil)), transparent);
+}
+html.dark.dbx-bg-active .dbx-workbench [data-grid-root].data-grid--wallpaper {
+  --data-grid-row-muted-bg: rgba(255, 255, 255, 0.075);
+}
+/* DOM rows paint the stripe once. Keep the renderer's solid base available
+ * on the canvas for frozen columns and checkbox marks. */
+.data-grid--wallpaper :is(.data-grid-scroller, .data-grid-horizontal-scrollbar, .data-grid-vertical-scrollbar) {
+  --data-grid-background: transparent;
+}
+.data-grid--wallpaper .canvas-grid-surface {
+  --data-grid-background: var(--background-solid);
+}
+.data-grid--wallpaper .data-grid-row--striped > .data-grid-cell:not(.data-grid-cell--frozen, .crosshair-column) {
+  --data-grid-cell-bg: transparent;
+}
+.data-grid--wallpaper .data-grid-row:not(.active-row, .data-grid-row--draft, .data-grid-row--new, .data-grid-row--deleted, .crosshair-row) .data-grid-cell--frozen:not(.crosshair-column) {
+  --data-grid-cell-bg: var(--background-solid);
+}
+html.dbx-bg-active .dbx-workbench .data-grid--wallpaper :is(.data-grid-header-shell, .data-grid-topbar-shell, .data-grid-footer) {
+  background-color: transparent !important;
+}
+html.dbx-bg-active .dbx-workbench [data-grid-root].data-grid--wallpaper .data-grid-header-cell:not(.data-grid-header-cell--selected, .data-grid-header-cell--frozen, :hover) {
+  background-color: transparent !important;
+}
+html.dbx-bg-active .dbx-workbench .data-grid--wallpaper .data-grid-header-cell--frozen:not(.data-grid-header-cell--selected) {
+  background-color: var(--background-solid) !important;
 }

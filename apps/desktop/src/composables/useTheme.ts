@@ -1,6 +1,12 @@
-import { computed, ref } from "vue";
+import { computed, readonly, ref } from "vue";
 import {
   APP_CORNER_STYLE_STORAGE_KEY,
+  APP_CUSTOM_UI_NAME_STORAGE_KEY,
+  APP_UI_DENSITIES,
+  APP_UI_DENSITY_STORAGE_KEY,
+  normalizeAppUiDensity,
+  normalizeCustomUiName,
+  type AppUiDensity,
   APP_CUSTOM_UI_COLOR_DEFS,
   APP_CUSTOM_UI_DARK_STORAGE_KEY,
   APP_CUSTOM_UI_DERIVED_VAR_NAMES,
@@ -42,27 +48,30 @@ const previewedThemePalette = ref<AppThemePalette | null>(null);
 // Consumers use the effective palette so editor and canvas surfaces preview in
 // lockstep with the document-level theme classes.
 const themePalette = computed<AppThemePalette>(() => previewedThemePalette.value ?? savedThemePaletteValue.value);
-function parseStoredCustomUiColors(raw: string | null): AppCustomUiColors | null {
-  if (!raw) return null;
+function readCustomUiColors(key: string, defaults: AppCustomUiColors): AppCustomUiColors {
+  const raw = safeLocalStorageGet(key);
+  if (!raw) return defaults;
   try {
-    return normalizeAppCustomUiColors(JSON.parse(raw));
+    return normalizeAppCustomUiColors(JSON.parse(raw), defaults);
   } catch {
-    return null;
+    return defaults;
   }
 }
-const customUiColors = ref<AppCustomUiColors>(parseStoredCustomUiColors(safeLocalStorageGet(APP_CUSTOM_UI_STORAGE_KEY)) ?? DEFAULT_APP_CUSTOM_UI_COLORS);
-const customUiColorsDark = ref<AppCustomUiColors>(parseStoredCustomUiColors(safeLocalStorageGet(APP_CUSTOM_UI_DARK_STORAGE_KEY)) ?? DEFAULT_APP_CUSTOM_UI_COLORS_DARK);
+const customUiColors = ref(readCustomUiColors(APP_CUSTOM_UI_STORAGE_KEY, DEFAULT_APP_CUSTOM_UI_COLORS));
+const customUiColorsDark = ref(readCustomUiColors(APP_CUSTOM_UI_DARK_STORAGE_KEY, DEFAULT_APP_CUSTOM_UI_COLORS_DARK));
 const activeCustomUiColors = computed<AppCustomUiColors>(() => (isDark.value ? customUiColorsDark.value : customUiColors.value));
+const customUiName = ref(normalizeCustomUiName(safeLocalStorageGet(APP_CUSTOM_UI_NAME_STORAGE_KEY)));
+const uiDensity = ref(normalizeAppUiDensity(safeLocalStorageGet(APP_UI_DENSITY_STORAGE_KEY)));
+const rowHeightOffset = computed(() => APP_UI_DENSITIES.find((option) => option.value === uiDensity.value)?.rowOffset ?? 0);
 const savedCornerStyle = safeLocalStorageGet(APP_CORNER_STYLE_STORAGE_KEY);
 const cornerStyle = ref<AppCornerStyle>(normalizeAppCornerStyle(savedCornerStyle));
 if (savedThemeMode && savedThemeMode !== themeMode.value) safeLocalStorageSet(APP_THEME_STORAGE_KEY, themeMode.value);
 if (savedCornerStyle && savedCornerStyle !== cornerStyle.value) safeLocalStorageSet(APP_CORNER_STYLE_STORAGE_KEY, cornerStyle.value);
 const systemPrefersDark = ref(readSystemPrefersDark());
 const isDark = computed(() => resolveAppThemeAppearance(themeMode.value, systemPrefersDark.value) === "dark");
-// Bumped at the end of every applyTheme(): theme changes are DOM mutations
-// (classes / inline vars), so watchers keyed on reactive sources like isDark
-// miss palette switches and custom-color edits. Consumers that mirror the
-// resolved token set (plugin iframe bridge) watch this revision instead.
+// Consumers such as plugin iframes mirror the resolved DOM tokens. Watch this
+// revision to catch palette previews and custom color edits even when isDark
+// stays unchanged.
 const themeRevision = ref(0);
 
 // Token mutations on the root that happen outside applyTheme() — e.g. the UI
@@ -124,9 +133,11 @@ function applyThemePalette() {
 
   const doc = document.documentElement;
   for (const className of APP_THEME_PALETTE_CLASS_NAMES) doc.classList.remove(className);
+  doc.dataset.themePalette = themePalette.value;
   const paletteClass = getAppThemePaletteClass(themePalette.value);
   if (paletteClass) doc.classList.add(paletteClass);
   applyCustomUiColors();
+  bumpThemeRevision();
 }
 
 function applyTheme() {
@@ -139,14 +150,16 @@ function applyTheme() {
   doc.classList.toggle("dark", dark);
   applyThemePalette();
   doc.dataset.cornerStyle = cornerStyle.value;
+  doc.dataset.uiDensity = uiDensity.value;
   doc.style.colorScheme = dark ? "dark" : "light";
 
   // force reflow so the class toggle takes effect before re-enabling transitions
   doc.offsetHeight; // eslint-disable-line @typescript-eslint/no-unused-expressions
-  themeRevision.value += 1;
   requestAnimationFrame(() => doc.classList.remove("disable-transitions"));
   if (isWailsRuntime()) {
-    void wailsApp().SetTheme(themeMode.value).catch(() => {});
+    void wailsApp()
+      .SetTheme(themeMode.value)
+      .catch(() => {});
     return;
   }
   if (!isTauriRuntime()) return;
@@ -225,7 +238,7 @@ function applyCustomUiColors() {
 }
 
 function setCustomUiColors(colors: AppCustomUiColors) {
-  const next = normalizeAppCustomUiColors(colors);
+  const next = normalizeAppCustomUiColors(colors, isDark.value ? DEFAULT_APP_CUSTOM_UI_COLORS_DARK : DEFAULT_APP_CUSTOM_UI_COLORS);
   if (isDark.value) {
     customUiColorsDark.value = next;
     safeLocalStorageSet(APP_CUSTOM_UI_DARK_STORAGE_KEY, JSON.stringify(next));
@@ -235,10 +248,22 @@ function setCustomUiColors(colors: AppCustomUiColors) {
   }
   persistAppAppearancePatch({ [isDark.value ? "customUiColorsDark" : "customUiColors"]: next });
   applyCustomUiColors();
+  bumpThemeRevision();
 }
 
 function resetCustomUiColors() {
   setCustomUiColors({ ...(isDark.value ? DEFAULT_APP_CUSTOM_UI_COLORS_DARK : DEFAULT_APP_CUSTOM_UI_COLORS) });
+}
+
+function setCustomUiName(name: string) {
+  customUiName.value = normalizeCustomUiName(name);
+  safeLocalStorageSet(APP_CUSTOM_UI_NAME_STORAGE_KEY, customUiName.value);
+}
+
+function setUiDensity(value: AppUiDensity) {
+  uiDensity.value = normalizeAppUiDensity(value);
+  safeLocalStorageSet(APP_UI_DENSITY_STORAGE_KEY, uiDensity.value);
+  if (typeof document !== "undefined") document.documentElement.dataset.uiDensity = uiDensity.value;
 }
 
 function setCornerStyle(style: AppCornerStyle) {
@@ -259,6 +284,7 @@ export function useTheme() {
     isDark,
     themeMode,
     themePalette,
+    savedThemePalette: readonly(savedThemePaletteValue),
     customUiColors,
     customUiColorsDark,
     activeCustomUiColors,
@@ -266,6 +292,11 @@ export function useTheme() {
     bumpThemeRevision,
     writeRootToken,
     cornerStyle,
+    customUiName: readonly(customUiName),
+    uiDensity: readonly(uiDensity),
+    rowHeightOffset,
+    setCustomUiName,
+    setUiDensity,
     applyTheme,
     setThemeMode,
     setThemePalette,

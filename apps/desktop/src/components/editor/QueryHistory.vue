@@ -598,7 +598,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="h-full flex flex-col overflow-hidden border-l">
-    <div class="h-9 flex items-center gap-1 px-2 border-b shrink-0 bg-muted/20">
+    <div class="workbench-panel-header h-9 flex items-center gap-1 px-2 border-b shrink-0 bg-muted/20">
       <span class="text-xs font-medium">{{ t("history.title") }}</span>
       <span v-if="store.total > 0" class="text-[10px] text-muted-foreground">{{ store.total }}</span>
       <span class="flex-1" />

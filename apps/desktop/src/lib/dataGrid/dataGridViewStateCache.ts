@@ -38,6 +38,18 @@ export type DataGridViewSelectionSnapshot =
   | { kind: "cells"; cellKeys: string[]; anchor?: DataGridViewCellPosition; focus?: DataGridViewCellPosition; selectingAll?: boolean }
   | { kind: "range"; anchor: DataGridViewCellPosition; focus: DataGridViewCellPosition; selectingAll?: boolean; lastClickedRowIndex?: number | null };
 
+export interface DataGridViewport {
+  top: number;
+  left: number;
+  rowHeight?: number;
+}
+
+/** Both the editor and view caches replay scroll offsets when a tab reopens. */
+export function restoredDataGridScrollTop(viewport: DataGridViewport, rowHeight?: number): number {
+  if (!viewport.rowHeight || !rowHeight || rowHeight === viewport.rowHeight) return viewport.top;
+  return (viewport.top / viewport.rowHeight) * rowHeight;
+}
+
 export interface DataGridViewSnapshot {
   /** Grid cache key: `resultGridCacheKey(tab)` for results, tab id for data tabs. */
   ownerKey: string;
@@ -48,7 +60,7 @@ export interface DataGridViewSnapshot {
   renderer: DataGridRendererMode;
   rowCount: number;
   columnCount: number;
-  viewport: { top: number; left: number };
+  viewport: DataGridViewport;
   /** Index-based selection captured in O(selection size). */
   selection?: DataGridViewSelectionSnapshot;
   /** Set when a sparse selection had to be dropped; surfaces the restore-time notice. */

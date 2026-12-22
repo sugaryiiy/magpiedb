@@ -778,6 +778,25 @@ export function editorDiagnosticColors(appearance: AppThemeAppearance): { error:
 
 /** Load a CodeMirror theme extension by theme name. */
 export async function loadEditorTheme(theme: EditorTheme, appAppearance: AppThemeAppearance = "dark", customColors?: CustomThemeColors, appPalette: AppThemePalette = "pearl"): Promise<Extension> {
+  if (theme === "app" && (appPalette === "iris" || appPalette === "lagoon")) {
+    return loadIdeEditorTheme({
+      ...DEFAULT_APP_EDITOR_THEMES[appAppearance],
+      background: "var(--background)",
+      foreground: "var(--foreground)",
+      keyword: "var(--primary)",
+      cursor: "var(--primary)",
+      selection: "var(--accent)",
+      selectionMatch: "var(--secondary)",
+      activeLine: "var(--secondary)",
+      gutterBackground: "var(--sidebar)",
+      gutterBorder: "var(--border)",
+      gutterForeground: "var(--muted-foreground)",
+      gutterActiveForeground: "var(--primary)",
+      comment: "var(--muted-foreground)",
+      string: appAppearance === "dark" ? "#f5bf91" : "#9d4919",
+      number: appAppearance === "dark" ? "#96bef9" : "#345da1",
+    });
+  }
   if (theme === "app" && DEFAULT_APP_EDITOR_PALETTES.has(appPalette)) {
     return loadIdeEditorTheme(DEFAULT_APP_EDITOR_THEMES[appAppearance]);
   }

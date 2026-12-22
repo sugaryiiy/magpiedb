@@ -116,8 +116,8 @@ function navigate(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 10px 5px 16px;
+  min-height: var(--workbench-actions-height, 44px);
+  padding: var(--workbench-action-padding, 8px) 10px var(--workbench-action-padding, 5px) 16px;
   font-weight: 500;
 }
 .navigation-dock-count {
@@ -131,7 +131,7 @@ function navigate(event: KeyboardEvent) {
   display: flex;
   flex-shrink: 0;
   gap: 3px;
-  margin: 2px 12px 10px;
+  margin: 2px 12px var(--workbench-dock-gap, 10px);
   padding: 3px;
   border-radius: 7px;
   background: var(--workbench-hover);
@@ -143,7 +143,7 @@ function navigate(event: KeyboardEvent) {
   justify-content: center;
   align-items: center;
   gap: 6px;
-  padding: 6px 4px;
+  padding: var(--workbench-action-padding, 6px) 4px;
   border-radius: 5px;
   font-size: 12px;
   white-space: nowrap;
@@ -197,8 +197,8 @@ function navigate(event: KeyboardEvent) {
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
-  min-height: 45px;
-  padding: 7px 9px;
+  min-height: var(--workbench-actions-height, 45px);
+  padding: var(--workbench-action-padding, 7px) 9px;
   border-top: 1px solid var(--workbench-border);
 }
 .navigation-dock-add {

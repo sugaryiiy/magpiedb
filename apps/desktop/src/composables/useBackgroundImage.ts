@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch, watchPostEffect, type ComputedRef, type Ref } from "vue";
-import { BACKGROUND_IMAGE_INVERTED_TEXT_VARS, BACKGROUND_IMAGE_SURFACE_VARS, backgroundImageSolidVarName, backgroundImageStyle, backgroundImageSurfaceAlpha, surfaceColorWithAlpha, type BackgroundImageSettings } from "@/lib/app/appBackgroundImage";
+import { BACKGROUND_IMAGE_INVERTED_TEXT_VARS, BACKGROUND_IMAGE_SURFACE_VARS, backgroundImageSolidVarName, backgroundImageStyle, backgroundPreset, backgroundImageSurfaceAlpha, surfaceColorWithAlpha, type BackgroundImageSettings } from "@/lib/app/appBackgroundImage";
 import { APP_CUSTOM_UI_COLOR_DEFS, appCustomUiColorValue, deriveCustomUiColors } from "@/lib/app/appTheme";
 import { readBackgroundImage } from "@/lib/backend/api";
 import { useTheme } from "@/composables/useTheme";
@@ -10,15 +10,6 @@ type SettingsStoreLike = { editorSettings: EditorSettings };
 export const BACKGROUND_IMAGE_ACTIVE_CLASS = "dbx-bg-active";
 
 const SURFACE_VAR_NAMES = new Set<string>(BACKGROUND_IMAGE_SURFACE_VARS);
-
-function base64ToBlob(base64: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new Blob([bytes]);
-}
 
 export interface BackgroundImageComposable {
   backgroundObjectUrl: Ref<string | null>;
@@ -48,11 +39,12 @@ export function useBackgroundImage(settingsStore: SettingsStoreLike): Background
         cancelled = true;
         setAndRevokeObjectUrl(null);
       });
-      if (!filePath) return;
+      if (!filePath || backgroundPreset(filePath)) return;
       try {
-        const base64 = await readBackgroundImage(filePath);
+        const image = await readBackgroundImage(filePath);
         if (cancelled) return;
-        setAndRevokeObjectUrl(URL.createObjectURL(base64ToBlob(base64)));
+        if (!(image instanceof Blob) || !image.size) throw new Error("Invalid background image");
+        setAndRevokeObjectUrl(URL.createObjectURL(image));
       } catch (error) {
         if (cancelled) return;
         setAndRevokeObjectUrl(null);
@@ -65,7 +57,7 @@ export function useBackgroundImage(settingsStore: SettingsStoreLike): Background
     { immediate: true, flush: "sync" },
   );
 
-  const active = computed(() => Boolean(backgroundObjectUrl.value));
+  const active = computed(() => Boolean(backgroundObjectUrl.value || backgroundPreset(backgroundSettings.value.filePath)));
 
   const customSurfaceBaseColors = (): Map<string, string> => {
     const base = new Map<string, string>();

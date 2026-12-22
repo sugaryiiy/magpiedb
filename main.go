@@ -13,6 +13,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 )
 
 // The production application carries its Vue UI; no Rust service or external
@@ -47,8 +48,11 @@ func main() {
 	app := &App{backend: backend}
 	err = wails.Run(&options.App{
 		Title: "喜鹊 · MagpieDB", Width: 1440, Height: 900, MinWidth: 960, MinHeight: 640,
-		// Keep the operating system's native title bar until custom titlebar and
-		// detached-window parity are available on every desktop platform.
+		// Extend the workbench behind the native macOS title and traffic lights.
+		Mac: &mac.Options{TitleBar: &mac.TitleBar{
+			FullSizeContent:            true,
+			TitlebarAppearsTransparent: true,
+		}},
 		Frameless:     false,
 		AssetServer:   &assetserver.Options{Assets: assets, Handler: desktopAPI(backend)},
 		OnStartup:     app.startup,

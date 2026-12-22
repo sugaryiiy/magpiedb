@@ -8,6 +8,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+func observeWindowTopInset(_ *App) {}
+
 func setWindowTheme(ctx context.Context, mode string) {
 	switch mode {
 	case "light":

@@ -6,7 +6,8 @@ import DdlStorageToggle from "@/components/objects/DdlStorageToggle.vue";
 
 import { useUpdateBlocker } from "@/lib/app/updatePreparation";
 import { useResultViewUpdateTiming } from "@/composables/useResultViewUpdateTiming";
-import { computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, ref, shallowRef, toRaw, useSlots, watch, defineAsyncComponent, type Component, type CSSProperties } from "vue";
+import { ACTIVE_WALLPAPER } from "@/lib/app/appBackgroundImage";
+import { computed, inject, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, ref, shallowRef, toRaw, useSlots, watch, defineAsyncComponent, type Component, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { RecycleScroller } from "vue-virtual-scroller";
 import {
@@ -264,6 +265,7 @@ import {
 import { resolveDataGridRowNumberLabel } from "@/lib/dataGrid/dataGridRowNumber";
 import { resolveCrosshairTarget, type CrosshairTarget } from "@/lib/dataGrid/crosshairHighlight";
 import { DATA_GRID_DARK_STRIPED_ROW_BG, DATA_GRID_LIGHT_STRIPED_ROW_BG, dataGridActiveRowBackground } from "@/lib/dataGrid/dataGridPaintTheme";
+import { readableTextOn } from "@/lib/app/appTheme";
 import { createRowLowerTextCache } from "@/lib/dataGrid/dataGridRowLowerText";
 import { dataGridPreviewLabelKey, dataGridSaveActionMode, dataGridSaveToolbarState } from "@/lib/dataGrid/dataGridSaveUi";
 import { buildDataGridSavedRowRefreshPlan, dataGridSavedRowRefreshPatches } from "@/lib/dataGrid/dataGridSavedRowRefresh";
@@ -295,7 +297,17 @@ import { uniqueDataGridColumnOrderKeys } from "@/lib/dataGrid/dataGridColumnOrde
 import { dataGridColumnLayoutScopeKey, TABLE_DATA_GRID_COLUMN_ORDER_CHANGED_EVENT, tableDataGridColumnOrderScopeKey } from "@/lib/dataGrid/dataGridColumnLayoutStorage";
 import { createPendingSelectionSummary, formatSelectionAggregate, formatSelectionAverage, summarizeSelection, type SelectionSummaryOptions } from "@/lib/dataGrid/gridSelection";
 import { captureDataGridSelection, restoreDataGridSelection, type CaptureDataGridSelectionOptions, type PersistedDataGridSelection } from "@/lib/dataGrid/dataGridSelectionPersistence";
-import { buildDataGridViewProbe, clampDataGridViewSelection, DATA_GRID_VIEW_SNAPSHOT_RESTORE, consumeDataGridViewSnapshot, peekDataGridViewSnapshot, saveDataGridViewSnapshot, shouldNotifyOverBudgetSelection, type DataGridViewSelectionSnapshot } from "@/lib/dataGrid/dataGridViewStateCache";
+import {
+  buildDataGridViewProbe,
+  clampDataGridViewSelection,
+  DATA_GRID_VIEW_SNAPSHOT_RESTORE,
+  consumeDataGridViewSnapshot,
+  peekDataGridViewSnapshot,
+  restoredDataGridScrollTop,
+  saveDataGridViewSnapshot,
+  shouldNotifyOverBudgetSelection,
+  type DataGridViewSelectionSnapshot,
+} from "@/lib/dataGrid/dataGridViewStateCache";
 import { dataGridFrameCoversRow, dataGridSelectionEdgeMask, dataGridSelectionFrameKindAtCell, dataGridSelectionUsesOuterFrame, resolveDataGridSelectionFrames } from "@/lib/dataGrid/dataGridSelectionFrames";
 import {
   createDataGridCellContextMenuItems,
@@ -452,7 +464,10 @@ const hideNullColumns = computed(() => settingsStore.editorSettings.dataGridHide
 const booleanCellsUseCheckbox = computed(() => settingsStore.editorSettings.dataGridBooleanDisplayMode === "checkbox");
 const booleanDisplayMode = computed(() => settingsStore.editorSettings.dataGridBooleanDisplayMode);
 const colorizeDataGridCellTypes = computed(() => settingsStore.editorSettings.colorizeDataGridCellTypes);
-const { isDark, themePalette } = useTheme();
+const { isDark, themePalette, activeCustomUiColors, rowHeightOffset } = useTheme();
+// The virtual scroller, hit tests, editor overlays and canvas use one row pitch.
+const requestedRowHeight = computed(() => CANVAS_DATA_GRID_ROW_HEIGHT + rowHeightOffset.value);
+const gridRowHeight = ref(requestedRowHeight.value);
 const { toast } = useToast();
 let tableMetadataLoaderFetchForeignKeys: () => Promise<void> = async () => {};
 
@@ -860,6 +875,10 @@ const infiniteScrollMaxRows = computed(() => continuousQueryResultMaxRows(settin
 const showWhitespaceEnabled = computed(() => settingsStore.editorSettings.dataGridShowWhitespace);
 const flatteningMultiLineEnabled = computed(() => settingsStore.editorSettings.flatteningMultiLineText);
 const dataGridStripedRows = computed(() => settingsStore.editorSettings.dataGridStripedRows);
+const rowHighlight = computed(() => {
+  const background = settingsStore.editorSettings.dataGridSelectedRowBg;
+  return background ? { background, foreground: readableTextOn(background) } : undefined;
+});
 const expandedCellEditor = ref<{ rowId: number; col: number } | null>(null);
 const readonlyTextCell = ref<{
   rowId: number;
@@ -2613,15 +2632,34 @@ const { initColumnWidths, onResizeStart, autoFitColumn, autoFitAllColumns, rende
   viewportWidth: gridViewportWidth,
   displayValue: columnWidthDisplayValue,
 });
+const activeWallpaper = inject(ACTIVE_WALLPAPER, null);
+const gridWallpaper = computed(() => !!activeWallpaper?.value && !!props.context && !showTranspose.value);
+// Cap the image contribution behind dense table text at 40%. The editor
+// already applies the user's opacity, so only add the remaining tint.
+const gridWallpaperVeil = computed(() => {
+  if (!gridWallpaper.value) return undefined;
+  const visible = 1 - settingsStore.editorSettings.backgroundImage.opacity;
+  return visible > 0.4 ? 1 - 0.4 / visible : 0;
+});
 const gridStyle = computed(() => ({
   ...columnVars.value,
   "--header-total-w": dataGridHeaderContentWidth("var(--total-w)", gridScrollbarGutter.value),
+  "--grid-wallpaper-veil": gridWallpaperVeil.value,
+  "--grid-highlight-bg": rowHighlight.value?.background,
+  "--grid-highlight-fg": rowHighlight.value?.foreground,
+  "--data-grid-row-height": `${gridRowHeight.value}px`,
   "--grid-scrollbar-gutter": `${gridScrollbarGutter.value}px`,
   [EDITOR_FONT_FAMILY_CSS_VAR]: settingsStore.editorSettings.fontFamily,
   "--dbx-data-grid-font-family": tableFontFamily.value,
   "--dbx-table-font-size": `${tableFontSize.value}px`,
 }));
 const gridHorizontalScrollLeft = ref(0);
+// Keep sticky row numbers transparent without rerendering all virtual rows
+// on each scroll tick. Canvas clips its own data cells at the same edge.
+watch([gridRef, gridWallpaper, gridHorizontalScrollLeft], ([root, wallpaper, left]) => {
+  if (wallpaper && left > 0) root?.style.setProperty("--grid-scroll-left", `${left}px`);
+  else root?.style.removeProperty("--grid-scroll-left");
+});
 let gridScrollLeftBeforeTranspose = 0;
 let gridScrollTopBeforeKeyboardTranspose: number | null = null;
 let restoreGridScrollTopAfterTranspose = false;
@@ -2784,6 +2822,7 @@ const {
   visibleColumnIndexes,
   renderedColumnWidths,
   scrollLeft: gridHorizontalScrollLeft,
+  transparentRowNumbers: gridWallpaper,
   viewportWidth: gridViewportWidth,
   rowNumberWidth,
   headerRef,
@@ -3753,7 +3792,7 @@ function selectAndRevealLastLoadedRow() {
       return;
     }
 
-    const rowHeight = useCanvasGridRows.value ? CANVAS_DATA_GRID_ROW_HEIGHT : DOM_DATA_GRID_ROW_HEIGHT;
+    const rowHeight = gridRowHeight.value;
     const expectedRowBottom = (rowIndex + 1) * rowHeight;
     let remainingFrames = 12;
     const revealWhenReady = () => {
@@ -4243,6 +4282,7 @@ const editor = useDataGridEditor({
   pageSize,
   currentPage,
   cacheKey: computed(() => props.pendingStateKey ?? props.cacheKey),
+  rowHeight: computed(() => (showTranspose.value ? undefined : gridRowHeight.value)),
   onResultPayloadMutated: () => queryStore.invalidateResultEstimateForPayload(props.result),
   refreshSavedRows,
   onCellValueChanged: (rowId, columnIndex) => largeValueRuntime?.invalidateVisibleLargeValuePreviewCell(rowId, columnIndex),
@@ -5259,7 +5299,7 @@ function scrollToCurrentMatch() {
   if (useCanvasGridRows.value) {
     const scroller = canvasScrollerElement();
     if (!scroller) return;
-    const targetTop = Math.max(0, match.displayRow * CANVAS_DATA_GRID_ROW_HEIGHT - (scroller.clientHeight - CANVAS_DATA_GRID_ROW_HEIGHT) / 2);
+    const targetTop = Math.max(0, match.displayRow * gridRowHeight.value - (scroller.clientHeight - gridRowHeight.value) / 2);
     scroller.scrollTop = targetTop;
     syncCanvasViewport();
     return;
@@ -5316,6 +5356,7 @@ const visibleDisplayItems = computed<RowItem[]>(() =>
 );
 
 const largeValueRuntimeInstance = useDataGridLargeValues({
+  rowHeight: gridRowHeight,
   result: computed(() => props.result),
   tableMeta: computed(() => props.tableMeta),
   databaseType: resolvedDatabaseType,
@@ -5527,7 +5568,7 @@ function captureViewportAnchorForRefresh(): { row?: PersistedDataGridSelection; 
   // after a refresh prepends new rows above it (e.g. newly inserted rows
   // under a DESC sort), pushing the new rows above the visible area (#8339).
   if (scroller.scrollTop <= 0) return null;
-  const rowHeight = useCanvasGridRows.value ? CANVAS_DATA_GRID_ROW_HEIGHT : DOM_DATA_GRID_ROW_HEIGHT;
+  const rowHeight = gridRowHeight.value;
   const fallbackDisplayIndex = Math.max(0, Math.min(displayItems.value.length - 1, Math.floor(scroller.scrollTop / rowHeight)));
   const item = displayItems.value[fallbackDisplayIndex];
   return {
@@ -5557,7 +5598,7 @@ function restoreViewportAnchorAfterRefresh(anchor: { row?: PersistedDataGridSele
       const canvasMode = useCanvasGridRows.value;
       const scroller = canvasMode ? canvasScrollerElement() : gridScrollerElement();
       if (!scroller) return;
-      const rowHeight = canvasMode ? CANVAS_DATA_GRID_ROW_HEIGHT : DOM_DATA_GRID_ROW_HEIGHT;
+      const rowHeight = gridRowHeight.value;
       const nextScrollTop = Math.max(0, Math.min(displayRowIndex * rowHeight + anchor.offsetWithinRow, scroller.scrollHeight - scroller.clientHeight));
       const virtualScroller = scrollerRef.value;
       if (!canvasMode && virtualScroller && !(virtualScroller instanceof HTMLElement)) virtualScroller.scrollToPosition?.(nextScrollTop);
@@ -5854,7 +5895,7 @@ function captureTabSwitchViewSnapshot() {
     renderer: useCanvasGridRows.value ? "canvas" : "dom",
     rowCount: props.result.rows.length,
     columnCount: props.result.columns.length,
-    viewport: { top: Math.max(0, scroller.scrollTop), left: Math.max(0, scroller.scrollLeft) },
+    viewport: { top: Math.max(0, scroller.scrollTop), left: Math.max(0, scroller.scrollLeft), rowHeight: gridRowHeight.value },
     selection,
     selectionDropped: droppedSelection || undefined,
   });
@@ -5909,7 +5950,8 @@ function restoreTabSwitchViewSnapshot() {
     if (!scroller) return false;
     const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-    const targetTop = Math.min(Math.max(0, snapshot.viewport.top), maxTop);
+    const savedTop = restoredDataGridScrollTop(snapshot.viewport, gridRowHeight.value);
+    const targetTop = Math.min(Math.max(0, savedTop), maxTop);
     const targetLeft = Math.min(Math.max(0, snapshot.viewport.left), maxLeft);
     scroller.scrollTop = targetTop;
     scroller.scrollLeft = targetLeft;
@@ -5919,10 +5961,10 @@ function restoreTabSwitchViewSnapshot() {
     // scroller must be tall enough to hold the saved position AND its measured
     // geometry must hold still — an unmeasured virtual scroller clamps the
     // target to 0 and would otherwise be mistaken for a finished restore.
-    const roomForSavedTop = maxTop >= snapshot.viewport.top;
+    const roomForSavedTop = maxTop >= savedTop;
     const stable = maxTop === previousMaxTop;
     previousMaxTop = maxTop;
-    return accepted && (snapshot.viewport.top === 0 || (roomForSavedTop && stable));
+    return accepted && (savedTop === 0 || (roomForSavedTop && stable));
   };
   const attempt = (): boolean => {
     if (settled || !applyView()) return settled;
@@ -6043,8 +6085,8 @@ const domSelectionDragOverlayStyle = computed((): CSSProperties | undefined => {
   const endFrozen = endCol < frozenColumnCount.value;
   const left = rowNumberWidth.value + (renderedColumnOffsets.value[startCol] ?? 0) - (startFrozen ? 0 : gridHorizontalScrollLeft.value);
   const right = rowNumberWidth.value + (renderedColumnOffsets.value[endCol] ?? 0) + (renderedColumnWidths.value[endCol] ?? 0) - (endFrozen ? 0 : gridHorizontalScrollLeft.value);
-  const top = range.startRow * CANVAS_DATA_GRID_ROW_HEIGHT - domGridScrollTop.value;
-  const bottom = (range.endRow + 1) * CANVAS_DATA_GRID_ROW_HEIGHT - domGridScrollTop.value;
+  const top = range.startRow * gridRowHeight.value - domGridScrollTop.value;
+  const bottom = (range.endRow + 1) * gridRowHeight.value - domGridScrollTop.value;
   const viewportWidth = gridViewportWidth.value;
   const scroller = gridScrollerElement();
   const viewportHeight = scroller?.clientHeight ?? 0;
@@ -7151,7 +7193,8 @@ function rowCellsUseSelectionVisual(rowId: number): boolean {
 
 function dataGridRowStyle(item: RowItem): CSSProperties {
   const dark = isDark.value || (typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
-  const activeRowBg = dataGridActiveRowBackground(dark);
+  const themed = themePalette.value !== "pearl";
+  const activeRowBg = themed ? "var(--data-grid-cell-active-bg)" : dataGridActiveRowBackground(dark);
   const rowBg = item.isDeleted
     ? dark
       ? "rgb(64, 64, 64)"
@@ -7184,9 +7227,9 @@ function dataGridRowStyle(item: RowItem): CSSProperties {
             : "rgb(235, 235, 235)"
           : isRowActive(item.displayIndex) && !item.isDeleted
             ? activeRowBg
-            : dark
-              ? "rgb(35, 37, 42)"
-              : "rgb(255, 255, 255)";
+            : "var(--data-grid-row-number-default-bg)";
+  // Themed rows inherit selection colors from the same grid root as Canvas.
+  if (themed) return { "--data-grid-cell-bg": rowBg, "--data-grid-row-number-bg": rowNumberBg } as CSSProperties;
   return {
     "--data-grid-cell-bg": rowBg,
     "--data-grid-row-number-bg": rowNumberBg,
@@ -7225,7 +7268,7 @@ const canvasDevicePixelRatio = ref(typeof window === "undefined" ? 1 : window.de
 const canvasMeasuredDevicePixelSize = ref<CanvasDevicePixelSize | null>(null);
 const canvasBackingPixelRatio = computed(() => Math.min(MAX_CANVAS_DATA_GRID_PIXEL_RATIO, Math.max(1, canvasDevicePixelRatio.value * settingsStore.editorSettings.uiScale)));
 const useCanvasGridRows = computed(() => dataGridRenderMode.value === "canvas");
-const canvasContentHeight = computed(() => Math.max(1, displayRowCount.value * CANVAS_DATA_GRID_ROW_HEIGHT));
+const canvasContentHeight = computed(() => Math.max(1, displayRowCount.value * gridRowHeight.value));
 // Clamp the sticky canvas/overlay to the content width. A viewport-wide sticky surface inflates the
 // scroller's scrollWidth up to clientWidth, so with few columns it sits right on the overflow threshold
 // and the custom horizontal scrollbar flickers while the pane shrinks (canvas width lags clientWidth).
@@ -7243,9 +7286,11 @@ const dataGridTypeColorKey = computed(() => {
   const colors = resolveActiveDataGridTypeColors(settings.dataGridTypeColorSchemes, settings.activeDataGridTypeColorSchemeId);
   return colors ? DATA_GRID_TYPE_COLOR_KEYS.map((key) => colors[key]).join(",") : "auto";
 });
+// A custom swatch can change without switching the palette identifier.
+const canvasPaletteKey = computed(() => (themePalette.value === "custom" ? JSON.stringify(activeCustomUiColors.value) : themePalette.value));
 const canvasRenderStyleKey = computed(
   () =>
-    `${settingsStore.editorSettings.theme}:${settingsStore.editorSettings.uiScale}:${canvasBackingPixelRatio.value}:${isDark.value}:${themePalette.value}:${tableFontFamily.value}:${tableFontSize.value}:${!!saveError.value}:${dataGridTypeColorKey.value}:${dataGridStripedRows.value}:${settingsStore.editorSettings.dataGridZebraRowBg}`,
+    `${settingsStore.editorSettings.theme}:${settingsStore.editorSettings.uiScale}:${canvasBackingPixelRatio.value}:${isDark.value}:${canvasPaletteKey.value}:${gridWallpaper.value}:${settingsStore.editorSettings.backgroundImage?.opacity}:${tableFontFamily.value}:${tableFontSize.value}:${!!saveError.value}:${dataGridTypeColorKey.value}:${dataGridStripedRows.value}:${settingsStore.editorSettings.dataGridZebraRowBg}:${rowHighlight.value?.background ?? ""}`,
 );
 const CANVAS_MOUSE_WHEEL_SCROLL_MULTIPLIER = 1.5;
 const CANVAS_TRACKPAD_DELTA_THRESHOLD = 40;
@@ -7297,7 +7342,7 @@ function dataGridCellFromClientPoint(clientX: number, clientY: number): { rowInd
   const clampedY = Math.min(rect.bottom - 1, Math.max(rect.top + 1, clientY));
 
   if (useCanvasGridRows.value) {
-    const rowIndex = Math.floor((scroller.scrollTop + clampedY - rect.top) / CANVAS_DATA_GRID_ROW_HEIGHT);
+    const rowIndex = Math.floor((scroller.scrollTop + clampedY - rect.top) / gridRowHeight.value);
     const visibleColIdx = canvasColumnAt(scroller.scrollLeft + clampedX - rect.left - rowNumberWidth.value);
     if (rowIndex < 0 || rowIndex >= displayRowCount.value || visibleColIdx < 0) return null;
     const item = displayItemAt(rowIndex);
@@ -7320,7 +7365,7 @@ function dataGridRowFromClientPoint(_clientX: number, clientY: number): number |
   const clampedY = Math.min(rect.bottom - 1, Math.max(rect.top + 1, clientY));
 
   if (useCanvasGridRows.value) {
-    const rowIndex = Math.floor((scroller.scrollTop + clampedY - rect.top) / CANVAS_DATA_GRID_ROW_HEIGHT);
+    const rowIndex = Math.floor((scroller.scrollTop + clampedY - rect.top) / gridRowHeight.value);
     const item = displayItemAt(rowIndex);
     return item?.displayIndex ?? null;
   }
@@ -7477,7 +7522,7 @@ function canvasHitTest(event: MouseEvent): { rowIndex: number; visibleColIdx: nu
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
-  const rowIndex = Math.floor((scroller.scrollTop + y) / CANVAS_DATA_GRID_ROW_HEIGHT);
+  const rowIndex = Math.floor((scroller.scrollTop + y) / gridRowHeight.value);
   if (rowIndex < 0 || rowIndex >= displayRowCount.value) return null;
   if (x < rowNumberWidth.value) return { rowIndex, visibleColIdx: -1, rowNumber: true };
   // 冻结列区域不受 scrollLeft 影响，需要特殊处理
@@ -7549,7 +7594,7 @@ function onCanvasWheel(event: WheelEvent) {
     shiftKey: event.shiftKey,
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
-    lineSize: CANVAS_DATA_GRID_ROW_HEIGHT,
+    lineSize: gridRowHeight.value,
     metrics: scroller,
     accelerationFactor: CANVAS_MOUSE_WHEEL_SCROLL_MULTIPLIER,
   });
@@ -7572,7 +7617,7 @@ function onDomGridWheel(event: WheelEvent) {
     shiftKey: event.shiftKey,
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
-    lineSize: CANVAS_DATA_GRID_ROW_HEIGHT,
+    lineSize: gridRowHeight.value,
     metrics: scroller,
   });
   if (!wheelScroll.moved) return;
@@ -7796,9 +7841,9 @@ function canvasCellViewportRect(rowIndex: number, visibleColIdx: number) {
   const left = rowNumberWidth.value + (renderedColumnOffsets.value[visibleColIdx] ?? 0) - (isFrozen ? 0 : gridHorizontalScrollLeft.value);
   return {
     left,
-    top: rowIndex * CANVAS_DATA_GRID_ROW_HEIGHT - canvasScrollTop.value,
+    top: rowIndex * gridRowHeight.value - canvasScrollTop.value,
     width: colWidth,
-    height: CANVAS_DATA_GRID_ROW_HEIGHT,
+    height: gridRowHeight.value,
   };
 }
 
@@ -7988,6 +8033,8 @@ function drawCanvasGrid() {
     devicePixelSize: canvasMeasuredDevicePixelSize.value,
     isDark: isDark.value,
     styleKey: canvasRenderStyleKey.value,
+    wallpaper: gridWallpaper.value,
+    rowHeight: gridRowHeight.value,
     rowCount: displayRowCount.value,
     rowAt: displayItemAt,
     renderedColumnWidths: renderedColumnWidths.value,
@@ -8023,6 +8070,7 @@ function drawCanvasGrid() {
     showWhitespace: showWhitespaceEnabled.value,
     stripedRows: dataGridStripedRows.value,
     zebraRowBg: settingsStore.editorSettings.dataGridZebraRowBg,
+    rowHighlight: rowHighlight.value,
     rowNumberMode: dataGridRowNumberMode.value,
   });
   if (!drawn) return;
@@ -8084,6 +8132,27 @@ watch(
   ],
   scheduleCanvasDraw,
 );
+
+// The settings page hides the workspace with v-show. Wait until the scroller
+// is visible again so its scrollTop still identifies the original row.
+async function updateGridRowHeight() {
+  const height = requestedRowHeight.value;
+  if (settingsStore.settingsPageActive || height === gridRowHeight.value) return;
+  await nextTick();
+  const scroller = gridScrollerElement();
+  const previous = gridRowHeight.value;
+  gridRowHeight.value = height;
+  if (!scroller || showTranspose.value) return;
+  const top = (scroller.scrollTop / previous) * height;
+  await nextTick();
+  if (scroller !== gridScrollerElement()) return;
+  scroller.scrollTop = top;
+  if (useCanvasGridRows.value) syncCanvasViewport();
+  else updateGridVerticalScrollbar(scroller);
+  refreshGridScrollerMetrics();
+}
+
+watch([requestedRowHeight, () => settingsStore.settingsPageActive], updateGridRowHeight);
 
 function pauseCanvasGridWork() {
   dataGridIsActive = false;
@@ -9820,8 +9889,6 @@ function currentSelectedCellPosition() {
   return { rowIndex: range.startRow, colIndex: range.startCol };
 }
 
-const DOM_DATA_GRID_ROW_HEIGHT = 26;
-
 function scrollCellIntoView(rowIndex: number, colIndex: number, block: DataGridScrollAlignment = "nearest", previousPageRowIndex?: number) {
   if (isTransposeMode.value) {
     nextTick(() => {
@@ -9879,7 +9946,7 @@ function scrollCanvasRowIntoView(rowIndex: number, block: DataGridScrollAlignmen
     previousPageRowIndex === undefined
       ? dataGridRowScrollTop({
           rowIndex: target,
-          rowHeight: CANVAS_DATA_GRID_ROW_HEIGHT,
+          rowHeight: gridRowHeight.value,
           viewportHeight: scroller.clientHeight,
           currentScrollTop: scroller.scrollTop,
           alignment: block,
@@ -9887,7 +9954,7 @@ function scrollCanvasRowIntoView(rowIndex: number, block: DataGridScrollAlignmen
       : dataGridPageScrollTop({
           previousRowIndex: previousPageRowIndex,
           rowIndex: target,
-          rowHeight: CANVAS_DATA_GRID_ROW_HEIGHT,
+          rowHeight: gridRowHeight.value,
           currentScrollTop: scroller.scrollTop,
           maximumScrollTop: scroller.scrollHeight - scroller.clientHeight,
         });
@@ -9902,7 +9969,7 @@ function scrollDomRowIntoView(rowIndex: number, block: DataGridScrollAlignment, 
     previousPageRowIndex === undefined
       ? dataGridRowScrollTop({
           rowIndex: target,
-          rowHeight: DOM_DATA_GRID_ROW_HEIGHT,
+          rowHeight: gridRowHeight.value,
           viewportHeight: scroller.clientHeight,
           currentScrollTop: scroller.scrollTop,
           alignment: block,
@@ -9910,7 +9977,7 @@ function scrollDomRowIntoView(rowIndex: number, block: DataGridScrollAlignment, 
       : dataGridPageScrollTop({
           previousRowIndex: previousPageRowIndex,
           rowIndex: target,
-          rowHeight: DOM_DATA_GRID_ROW_HEIGHT,
+          rowHeight: gridRowHeight.value,
           currentScrollTop: scroller.scrollTop,
           maximumScrollTop: scroller.scrollHeight - scroller.clientHeight,
         });
@@ -10009,13 +10076,11 @@ function moveSelectedCell(rowDelta: number, colDelta: number, extend = false): b
 }
 
 // Rows moved by a single PageUp/PageDown, i.e. one viewport worth of rows.
-// Canvas mode computes this from its fixed row height; the DOM virtual scroller reuses the same
-// approximate row height (26px) that scrollGridRowIntoView relies on.
 function gridPageRowCount(): number {
   const canvasMode = useCanvasGridRows.value;
   const scroller = canvasMode ? canvasScrollerElement() : gridScrollerElement();
   if (!scroller) return 1;
-  const rowHeight = canvasMode ? CANVAS_DATA_GRID_ROW_HEIGHT : DOM_DATA_GRID_ROW_HEIGHT;
+  const rowHeight = gridRowHeight.value;
   if (rowHeight <= 0) return 1;
   return Math.max(1, Math.floor(scroller.clientHeight / rowHeight));
 }
@@ -11524,7 +11589,7 @@ const CELL_DETAIL_PANEL_MAX_HEIGHT = 520;
 const CELL_DETAIL_TABLE_HEADER_HEIGHT = 28;
 const CELL_DETAIL_TABLE_MIN_VISIBLE_ROWS = 1.5;
 const CELL_DETAIL_TABLE_HORIZONTAL_SCROLLBAR_HEIGHT = 10;
-const CELL_DETAIL_TABLE_MIN_VISIBLE_HEIGHT = Math.ceil(CELL_DETAIL_TABLE_HEADER_HEIGHT + CANVAS_DATA_GRID_ROW_HEIGHT * CELL_DETAIL_TABLE_MIN_VISIBLE_ROWS + CELL_DETAIL_TABLE_HORIZONTAL_SCROLLBAR_HEIGHT);
+const cellDetailTableMinVisibleHeight = computed(() => Math.ceil(CELL_DETAIL_TABLE_HEADER_HEIGHT + gridRowHeight.value * CELL_DETAIL_TABLE_MIN_VISIBLE_ROWS + CELL_DETAIL_TABLE_HORIZONTAL_SCROLLBAR_HEIGHT));
 const DRAWER_MAX_WIDTH = 900;
 const MONGO_JSON_PREVIEW_DEFAULT_WIDTH = 420;
 function clampCellDetailPanelSize(value: number, layout = cellDetailPanelLayout.value): number {
@@ -11750,7 +11815,7 @@ const contentGridStyle = computed(() => {
   if (cellDetailPanelIsBottom.value && showCellDetail.value && activeCellDetail.value) {
     return {
       gridTemplateColumns: `minmax(0, 1fr) ${tableInfoTrack}`,
-      gridTemplateRows: `minmax(${CELL_DETAIL_TABLE_MIN_VISIBLE_HEIGHT}px, 1fr) minmax(0, min(${detailPanelHeight.value}px, 70vh, ${CELL_DETAIL_PANEL_MAX_HEIGHT}px, calc(100% - ${CELL_DETAIL_TABLE_MIN_VISIBLE_HEIGHT}px)))`,
+      gridTemplateRows: `minmax(${cellDetailTableMinVisibleHeight.value}px, 1fr) minmax(0, min(${detailPanelHeight.value}px, 70vh, ${CELL_DETAIL_PANEL_MAX_HEIGHT}px, calc(100% - ${cellDetailTableMinVisibleHeight.value}px)))`,
     };
   }
 
@@ -13201,6 +13266,8 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
     data-grid-active="true"
     class="relative h-full flex flex-col overflow-hidden outline-none"
     :class="{
+      'data-grid--wallpaper': gridWallpaper,
+      'data-grid--custom-highlight': !!rowHighlight,
       'data-grid--editing-cell': !!editingCell,
       'data-grid--dark': isDark,
       'data-grid--has-save-error': !!saveError,
@@ -14521,7 +14588,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                           autocapitalize="off"
                           autocorrect="off"
                           spellcheck="false"
-                          class="cell-edit-input absolute inset-0 bg-background border-2 border-primary px-2.5 py-0 leading-[22px] outline-none z-10"
+                          class="cell-edit-input absolute inset-0 bg-background border-2 border-primary px-2.5 py-0 leading-[calc(var(--data-grid-row-height)-4px)] outline-none z-10"
                           @blur="commitEditFromCellBlur"
                           @click.stop
                           @input="onCellEditTextareaInput"
@@ -14598,7 +14665,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                       'has-horizontal-scrollbar': hasGridHorizontalOverflow,
                     }"
                     :items="displayItems"
-                    :item-size="DOM_DATA_GRID_ROW_HEIGHT"
+                    :item-size="gridRowHeight"
                     :buffer="600"
                     :skip-hover="true"
                     key-field="id"
@@ -14607,7 +14674,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                   >
                     <template #default="{ item }">
                       <div
-                        class="data-grid-row flex border-b border-border h-6.5 w-(--total-w)"
+                        class="data-grid-row flex border-b border-border w-(--total-w)"
                         :class="{
                           'data-grid-row--deleted opacity-70': item.isDeleted,
                           'data-grid-row--new': item.isNew && !isRowActive(item.displayIndex),
@@ -14742,7 +14809,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
                               autocapitalize="off"
                               autocorrect="off"
                               spellcheck="false"
-                              class="cell-edit-input absolute inset-0 bg-background border-2 border-primary px-2.5 py-0 leading-[22px] outline-none z-10"
+                              class="cell-edit-input absolute inset-0 bg-background border-2 border-primary px-2.5 py-0 leading-[calc(var(--data-grid-row-height)-4px)] outline-none z-10"
                               @blur="commitEditFromCellBlur"
                               @click.stop
                               @input="onCellEditTextareaInput"
@@ -15137,7 +15204,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
     <ErrorBanner v-if="saveError" variant="card" :title="t('grid.saveErrorTitle')" :message="saveError" copy-mode="label" dismissible @dismiss="saveError = ''" />
 
     <!-- Bottom status bar -->
-    <div v-if="!isErrorResult" class="grid grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 px-3 py-1 border-t text-xs text-muted-foreground bg-muted/30 shrink-0">
+    <div v-if="!isErrorResult" class="data-grid-footer grid grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-2 px-3 py-1 border-t text-xs text-muted-foreground bg-muted/30 shrink-0">
       <div class="flex min-w-0 items-center gap-2 overflow-hidden">
         <span v-if="hasData" class="shrink-0">
           {{
@@ -15593,17 +15660,17 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
 
 [data-grid-root].data-grid--dark .data-grid-header-cell,
 :global(.dark) [data-grid-root] .data-grid-header-cell {
-  background-color: rgb(32, 32, 34) !important;
+  background-color: var(--data-grid-header-bg, rgb(32, 32, 34)) !important;
 }
 
 [data-grid-root].data-grid--dark .data-grid-header-row,
 :global(.dark) [data-grid-root] .data-grid-header-row {
-  color: rgb(215, 215, 219);
+  color: var(--data-grid-header-fg, rgb(215, 215, 219));
 }
 
 [data-grid-root].data-grid--dark .data-grid-header-cell:hover,
 :global(.dark) [data-grid-root] .data-grid-header-cell:hover {
-  background-color: rgb(46, 47, 51) !important;
+  background-color: var(--data-grid-hover-bg, rgb(46, 47, 51)) !important;
 }
 
 .data-grid-header-cell--selected {
@@ -15629,6 +15696,7 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
 }
 
 .data-grid-row {
+  height: var(--data-grid-row-height);
   background-color: var(--data-grid-cell-bg);
 }
 
@@ -15656,6 +15724,12 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
 /* 冻结列分隔线：与 Canvas 模式和列头一致（2px 深色右边框） */
 .data-grid-cell--frozen-separator {
   border-right: 2px solid rgb(100, 116, 139) !important;
+}
+
+.data-grid-row > .data-grid-row-number,
+.data-grid-row > .data-grid-cell {
+  padding-block: 0;
+  line-height: calc(var(--data-grid-row-height) - 1px);
 }
 
 .data-grid-row-number {
@@ -15706,21 +15780,21 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
 }
 
 [data-grid-root].data-grid--dark .data-grid-topbar-shell {
-  background-color: rgb(24, 24, 27) !important;
+  background-color: var(--data-grid-toolbar-bg, rgb(24, 24, 27)) !important;
 }
 
 [data-grid-root].data-grid--dark .data-grid-topbar,
 [data-grid-root].data-grid--dark .data-grid-topbar-scroll {
-  background-color: rgb(24, 24, 27) !important;
+  background-color: var(--data-grid-toolbar-bg, rgb(24, 24, 27)) !important;
 }
 
 [data-grid-root].data-grid--dark .data-grid-topbar [class*="bg-muted/"],
 [data-grid-root].data-grid--dark .data-grid-topbar [class*="bg-background/"] {
-  background-color: rgb(31, 31, 35) !important;
+  background-color: var(--data-grid-header-bg, rgb(31, 31, 35)) !important;
 }
 
 [data-grid-root].data-grid--dark .data-grid-topbar [class*="hover:bg-accent"]:hover {
-  background-color: rgb(46, 47, 51) !important;
+  background-color: var(--data-grid-hover-bg, rgb(46, 47, 51)) !important;
 }
 
 .data-grid-topbar--compact {
@@ -16165,6 +16239,14 @@ useUpdateBlocker(() => (hasPendingChanges.value || hasPendingDataEditorDraft.val
  * 否则选中且活动的行号在 DOM 里显示为更浅的活动行底色 */
 .active-row > .data-grid-row-number--selected {
   background-color: var(--data-grid-row-number-selected-bg) !important;
+}
+
+/* Keep the focused cell, pending edits, and search results distinct. */
+.data-grid--custom-highlight .active-row,
+.data-grid--custom-highlight .active-row > .data-grid-row-number,
+.data-grid--custom-highlight .active-row > .data-grid-cell:not(.cell-selected, .cell-selected-dirty, .row-cell-selected-dirty, .cell-dirty, .cell-search-match, .cell-current-search-match, .crosshair-column) {
+  background-color: var(--grid-highlight-bg) !important;
+  color: var(--grid-highlight-fg) !important;
 }
 
 .cell-selected {

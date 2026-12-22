@@ -2,6 +2,7 @@ export interface WailsWindowState {
   maximized: boolean;
   fullscreen: boolean;
   alwaysOnTop: boolean;
+  topInset: number;
 }
 
 export interface WailsFileDialogOptions {

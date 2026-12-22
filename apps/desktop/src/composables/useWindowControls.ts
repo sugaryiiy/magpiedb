@@ -1,6 +1,6 @@
 import { ref, onMounted, onUnmounted } from "vue";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
-import { isWailsRuntime, wailsApp } from "@/lib/backend/wailsRuntime";
+import { isWailsRuntime, onWailsEvent, wailsApp } from "@/lib/backend/wailsRuntime";
 import { isMacOS } from "@/lib/backend/platform";
 import * as api from "@/lib/backend/api";
 import { raiseDetachedWindowsAboveMain, WINDOW_ALWAYS_ON_TOP_CHANGED_EVENT, type WindowAlwaysOnTopChangedPayload } from "@/lib/app/windowAlwaysOnTop";
@@ -50,10 +50,13 @@ export function useWindowControls() {
   const isMac = isMacOS();
   const isWails = isWailsRuntime();
   const isDesktop = isTauriRuntime() || isWails;
+  // Reserve the native title area before the first asynchronous measurement.
+  const topInset = ref(isMac && isWails ? 32 : 0);
   // Wails currently uses the native OS title bar, including its controls.
   const showControls = shouldShowWindowControls(isMac, isDesktop && !isWails);
 
   let unlistenResize: (() => void) | null = null;
+  let unlistenInset: (() => void) | null = null;
   let unlistenFocus: (() => void) | null = null;
   let unlistenAlwaysOnTop: (() => void) | null = null;
 
@@ -63,6 +66,7 @@ export function useWindowControls() {
       const state = await wailsApp().GetWindowState();
       isMaximized.value = state.maximized;
       isFullscreen.value = state.fullscreen;
+      topInset.value = state.topInset;
       isAlwaysOnTop.value = state.alwaysOnTop;
       return;
     }
@@ -134,6 +138,7 @@ export function useWindowControls() {
 
   onMounted(async () => {
     if (!isDesktop) return;
+    if (isWails && isMac) unlistenInset = onWailsEvent("dbx-window-inset-changed", updateWindowState);
     await updateWindowState();
     if (isWails) {
       const update = () => {
@@ -163,6 +168,7 @@ export function useWindowControls() {
   });
 
   onUnmounted(() => {
+    unlistenInset?.();
     unlistenResize?.();
     unlistenFocus?.();
     unlistenAlwaysOnTop?.();
@@ -172,6 +178,7 @@ export function useWindowControls() {
     isMac,
     isDesktop,
     hasNativeTitleBar: isWails,
+    topInset,
     showControls,
     isMaximized,
     isFullscreen,

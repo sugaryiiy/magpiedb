@@ -195,6 +195,7 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { HistoryEntry } from "@/lib/backend/backendTypes";
 import { resolveDefaultAiSchema, type AiAction } from "@/lib/ai/ai";
+import { ACTIVE_WALLPAPER } from "@/lib/app/appBackgroundImage";
 import { useBackgroundImage } from "@/composables/useBackgroundImage";
 import ExternalSqlFileChangeDialog from "@/components/editor/ExternalSqlFileChangeDialog.vue";
 import { resolveWindowContext } from "@/lib/app/windowContext";
@@ -240,7 +241,8 @@ const startupProps = defineProps<{ startupAuthentication?: StartupAuthentication
 const connectionStore = useConnectionStore();
 const queryStore = useQueryStore();
 const settingsStore = useSettingsStore();
-const { active: appBackgroundActive, backgroundObjectUrl: appBackgroundObjectUrl, backgroundImageStyle: appBackgroundImageStyle } = useBackgroundImage(settingsStore);
+const { active: appBackgroundActive, backgroundImageStyle: appBackgroundImageStyle } = useBackgroundImage(settingsStore);
+provide(ACTIVE_WALLPAPER, appBackgroundActive);
 const { uiFontFamilyPreview } = useUiFontFamilyPreview();
 const savedSqlStore = useSavedSqlStore();
 const promptTemplateStore = usePromptTemplateStore();
@@ -4559,7 +4561,7 @@ onUnmounted(() => {
 <template>
   <LoginPage v-if="setupRequired || (needsAuth && !authenticated)" :setup-mode="setupRequired" @authenticated="onLoginSuccess" />
   <div v-show="!setupRequired && (!needsAuth || authenticated)" class="fixed inset-0 h-screen w-screen overflow-hidden">
-    <div v-if="appBackgroundActive && appBackgroundObjectUrl" data-app-background class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div v-if="appBackgroundActive" data-app-background class="pointer-events-none fixed inset-0 -z-10 overflow-hidden" style="background-color: var(--background-solid)">
       <div class="h-full w-full" :style="appBackgroundImageStyle"></div>
     </div>
     <TooltipProvider :delay-duration="300">
@@ -4613,6 +4615,7 @@ onUnmounted(() => {
             @open-schema-diff="dialogs.showSchemaDiffDialog.value = true"
             @open-data-compare="dialogs.showDataCompareDialog.value = true"
             @open-backups="openSettings('backups')"
+            @open-theme-settings="openSettings('appearance', 'theme-settings')"
             @open-font-settings="openSettings('appearance', 'font-settings')"
             @open-mcp-settings="openSettings('mcp')"
             @find-action="openActionSearch"

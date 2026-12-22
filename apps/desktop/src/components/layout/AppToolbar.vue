@@ -2,7 +2,35 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronsRight, PanelLeft, DatabaseZap, FilePlus2, Moon, Sun, SunMoon, History, Bot, ArrowLeftRight, FileCode, BookMarked, GitCompareArrows, TableProperties, Settings, LogOut, Package, PlugZap, FolderTree, Pin, PinOff, CalendarClock, Waypoints, Search, Wrench, Type } from "@lucide/vue";
+import {
+  ChevronsRight,
+  PanelLeft,
+  DatabaseZap,
+  FilePlus2,
+  Moon,
+  Sun,
+  SunMoon,
+  History,
+  Bot,
+  ArrowLeftRight,
+  FileCode,
+  BookMarked,
+  GitCompareArrows,
+  TableProperties,
+  Settings,
+  LogOut,
+  Package,
+  PlugZap,
+  FolderTree,
+  Pin,
+  PinOff,
+  CalendarClock,
+  Waypoints,
+  Search,
+  Wrench,
+  Type,
+  Palette,
+} from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import LightDropdown, { type LightDropdownItem } from "@/components/ui/LightDropdown.vue";
@@ -63,6 +91,7 @@ const emit = defineEmits<{
   "toggle-sql-file-panel": [];
   "open-settings": [];
   "open-font-settings": [];
+  "open-theme-settings": [];
   "open-driver-store": [];
   "open-plugin-center": [];
   "open-transfer": [];
@@ -79,7 +108,7 @@ const { t } = useI18n();
 const { toast } = useToast();
 const settingsStore = useSettingsStore();
 const toolbarItems = computed(() => settingsStore.editorSettings.toolbarItems);
-const { isMac, isDesktop, hasNativeTitleBar, showControls, isMaximized, isFullscreen, isAlwaysOnTop, minimize, toggleMaximize, toggleAlwaysOnTop, close } = useWindowControls();
+const { isMac, isDesktop, hasNativeTitleBar, topInset, showControls, isMaximized, isFullscreen, isAlwaysOnTop, minimize, toggleMaximize, toggleAlwaysOnTop, close } = useWindowControls();
 const showAlwaysOnTopButton = computed(() => isDesktop && (toolbarItems.value.alwaysOnTop || isAlwaysOnTop.value));
 const workspaceLabel = computed(() => props.workspaceName?.trim() || t("workbenchLayout.workspace"));
 const actionSearchShortcut = computed(() => (settingsStore.editorSettings.shortcuts.findAction ? formatShortcutDisplay(settingsStore.editorSettings.shortcuts.findAction) : ""));
@@ -108,6 +137,7 @@ const toolWindowItems = computed(() => [
 ]);
 const toolMenuItems = computed<ToolbarMenuItem[]>(() => [
   { value: "find-action", label: formatShortcutTooltip(t("actionSearch.title"), settingsStore.editorSettings.shortcuts.findAction), icon: Search, action: () => emit("find-action") },
+  { value: "theme-settings", label: t("settings.colorTheme"), icon: Palette, action: () => emit("open-theme-settings") },
   { value: "font-settings", label: t("settings.fontSettingsTitle"), icon: Type, action: () => emit("open-font-settings") },
   { value: "transfer", label: t("transfer.dataTransfer"), groupLabel: t("welcome.basics.transfer"), separatorBefore: true, icon: ArrowLeftRight, disabled: !props.hasConnections, action: () => emit("open-transfer") },
   { value: "sql-file", label: t("sqlFile.title"), icon: FileCode, disabled: !props.hasSqlFileConnections, action: () => emit("open-sql-file") },
@@ -146,7 +176,12 @@ const toolbarEl = ref<HTMLElement>();
 const compact = ref(false);
 const measuredTrafficLightInset = ref<number | null>(null);
 const shouldReserveTrafficLightInset = computed(() => shouldReserveMacTrafficLightInset(isMac, isFullscreen.value, isDesktop && !hasNativeTitleBar));
-const toolbarStyle = computed(() => (shouldReserveTrafficLightInset.value ? { paddingLeft: `${measuredTrafficLightInset.value ?? parseInt(macTrafficLightInsetPaddingForScale(settingsStore.editorSettings.uiScale), 10)}px` } : undefined));
+const toolbarStyle = computed(() => {
+  // The full-size Wails webview receives mouse events in the native title bar.
+  if (topInset.value) return { "--native-top-inset": `${topInset.value}px`, "--wails-draggable": "drag" };
+  if (shouldReserveTrafficLightInset.value) return { paddingLeft: `${measuredTrafficLightInset.value ?? parseInt(macTrafficLightInsetPaddingForScale(settingsStore.editorSettings.uiScale), 10)}px` };
+  return undefined;
+});
 let layoutFrame = 0;
 let scaleSyncTimer = 0;
 let resizeObserver: ResizeObserver | undefined;
@@ -323,16 +358,21 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .workbench-toolbar {
+  -webkit-user-select: none;
+  user-select: none;
   display: flex;
-  flex: 0 0 50px;
-  height: 50px;
+  flex: 0 0 auto;
+  height: calc(var(--workbench-toolbar-height, 50px) + var(--native-top-inset, 0px));
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 0 10px;
+  padding: var(--native-top-inset, 0px) 10px 0;
   border-bottom: 1px solid var(--workbench-border, var(--border));
   background: var(--workbench-chrome, var(--muted));
   color: var(--workbench-text, var(--foreground));
+}
+.workbench-toolbar :deep(:is(button, a, input, select, textarea, [role="button"], [role="menu"], [contenteditable="true"])) {
+  --wails-draggable: no-drag;
 }
 .workbench-identity {
   display: flex;
@@ -514,8 +554,6 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 .is-unified {
-  flex-basis: 50px;
-  height: 50px;
   gap: 10px;
   padding-inline: 12px;
 }

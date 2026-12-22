@@ -53,6 +53,7 @@ export interface UseDataGridLargeValuesOptions {
   renderedGridColumns: ComputedRef<Array<{ actualColIdx: number }>>;
   showTranspose: Ref<boolean>;
   displayRowCount: ComputedRef<number>;
+  rowHeight?: Readonly<Ref<number>>;
   gridScrollerElement: () => HTMLElement | null;
   displayItemAt: (displayIndex: number) => LargeValueRowItem | undefined;
   getRowItem: (rowId: number) => LargeValueRowItem | undefined;
@@ -215,7 +216,7 @@ export function useDataGridLargeValues(options: UseDataGridLargeValuesOptions) {
     )
       return;
 
-    const range = tableDataVisiblePreviewRowRange(scroller.scrollTop, scroller.clientHeight, CANVAS_DATA_GRID_ROW_HEIGHT, options.displayRowCount.value);
+    const range = tableDataVisiblePreviewRowRange(scroller.scrollTop, scroller.clientHeight, options.rowHeight?.value ?? CANVAS_DATA_GRID_ROW_HEIGHT, options.displayRowCount.value);
     if (!range) return;
     const cache = visibleLargeValuePreviewCache(sourceResult);
     const activeSourceRows = new Set<number>();

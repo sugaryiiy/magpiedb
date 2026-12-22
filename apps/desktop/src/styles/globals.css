@@ -343,7 +343,113 @@ html.dbx-legacy-webview input[type="number"]:not([class*="appearance-none"]):dis
   }
 }
 
-html.theme-soft {
+/* The gallery renders the very same tokens as the active window. */
+:is(html, .dbx-theme-preview):is(.theme-iris, .theme-lagoon) {
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --accent-foreground: var(--foreground);
+  --input: var(--border);
+  --ring: var(--primary);
+  --chart-1: var(--primary);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--primary);
+  --dbx-chrome: var(--secondary);
+  --dbx-chrome-muted: var(--sidebar);
+  --dbx-content: var(--background);
+  --dbx-editor-toolbar: var(--secondary);
+  --dbx-gutter: var(--sidebar);
+  --dbx-sidebar-header: var(--sidebar);
+}
+
+:is(html, .dbx-theme-preview).theme-iris {
+  --background: #fcfbff;
+  --foreground: #302844;
+  --dbx-foreground-rgb: 48, 40, 68;
+  --card: #ffffff;
+  --primary: #6943bd;
+  --dbx-primary-rgb: 105, 67, 189;
+  --primary-foreground: #ffffff;
+  --secondary: #f3effc;
+  --muted-foreground: #6e6382;
+  --accent: #e2d7fa;
+  --destructive: #b63454;
+  --border: #d8cfea;
+  --sidebar: #eee9fa;
+  --chart-2: #248077;
+  --chart-3: #c2723c;
+  --chart-4: #4d76bf;
+  --chart-5: #ba5189;
+}
+
+:is(html, .dbx-theme-preview).theme-iris.dark {
+  --background: #191625;
+  --foreground: #eee9ff;
+  --dbx-foreground-rgb: 238, 233, 255;
+  --card: #282339;
+  --primary: #bfa4ff;
+  --dbx-primary-rgb: 191, 164, 255;
+  --primary-foreground: #211733;
+  --secondary: #262038;
+  --muted-foreground: #b4aaca;
+  --accent: #43365f;
+  --destructive: #ff91aa;
+  --border: #443957;
+  --sidebar: #211c31;
+  --chart-2: #70cfc2;
+  --chart-3: #f2b680;
+  --chart-4: #88affa;
+  --chart-5: #ea89be;
+}
+
+:is(html, .dbx-theme-preview).theme-lagoon {
+  --background: #f7fcfc;
+  --foreground: #133841;
+  --dbx-foreground-rgb: 19, 56, 65;
+  --card: #ffffff;
+  --primary: #006d78;
+  --dbx-primary-rgb: 0, 109, 120;
+  --primary-foreground: #ffffff;
+  --secondary: #e6f4f5;
+  --muted-foreground: #4c6c74;
+  --accent: #c5e7e9;
+  --destructive: #b83741;
+  --border: #bddadd;
+  --sidebar: #ddf0f2;
+  --chart-2: #487fc5;
+  --chart-3: #c7773d;
+  --chart-4: #8463ba;
+  --chart-5: #bc5365;
+}
+
+:is(html, .dbx-theme-preview).theme-lagoon.dark {
+  --background: #0c1d26;
+  --foreground: #dbf3f6;
+  --dbx-foreground-rgb: 219, 243, 246;
+  --card: #16303c;
+  --primary: #58d8d1;
+  --dbx-primary-rgb: 88, 216, 209;
+  --primary-foreground: #08282c;
+  --secondary: #142e3a;
+  --muted-foreground: #94b7c0;
+  --accent: #214853;
+  --destructive: #ff9898;
+  --border: #2b4b58;
+  --sidebar: #102732;
+  --chart-2: #83b6ff;
+  --chart-3: #f6b980;
+  --chart-4: #c1a5fb;
+  --chart-5: #ee8ea4;
+}
+
+:is(html, .dbx-theme-preview).theme-soft {
   --background: rgb(250 251 253);
   --foreground: rgb(40 44 52);
   --dbx-foreground-rgb: 40, 44, 52;
@@ -385,7 +491,7 @@ html.theme-soft {
   --dbx-sidebar-header: rgb(233 238 244);
 }
 
-html.theme-soft.dark {
+:is(html, .dbx-theme-preview).theme-soft.dark {
   --background: rgb(31 33 37);
   --foreground: rgb(202 206 214);
   --dbx-foreground-rgb: 202, 206, 214;
@@ -427,7 +533,7 @@ html.theme-soft.dark {
   --dbx-sidebar-header: rgb(38 42 48);
 }
 
-html.theme-graphite {
+:is(html, .dbx-theme-preview).theme-graphite {
   --background: rgb(249 250 252);
   --foreground: rgb(42 45 51);
   --dbx-foreground-rgb: 42, 45, 51;
@@ -469,7 +575,7 @@ html.theme-graphite {
   --dbx-sidebar-header: rgb(229 233 240);
 }
 
-html.theme-graphite.dark {
+:is(html, .dbx-theme-preview).theme-graphite.dark {
   --background: rgb(30 32 36);
   --foreground: rgb(198 201 207);
   --dbx-foreground-rgb: 198, 201, 207;
@@ -511,7 +617,7 @@ html.theme-graphite.dark {
   --dbx-sidebar-header: rgb(37 40 46);
 }
 
-html.theme-cobalt {
+:is(html, .dbx-theme-preview).theme-cobalt {
   --background: rgb(247 250 253);
   --foreground: rgb(32 43 58);
   --dbx-foreground-rgb: 32, 43, 58;
@@ -553,7 +659,7 @@ html.theme-cobalt {
   --dbx-sidebar-header: rgb(224 234 246);
 }
 
-html.theme-cobalt.dark {
+:is(html, .dbx-theme-preview).theme-cobalt.dark {
   --background: rgb(25 31 42);
   --foreground: rgb(198 207 219);
   --dbx-foreground-rgb: 198, 207, 219;
@@ -595,7 +701,7 @@ html.theme-cobalt.dark {
   --dbx-sidebar-header: rgb(31 39 53);
 }
 
-html.theme-sage {
+:is(html, .dbx-theme-preview).theme-sage {
   --background: rgb(248 250 248);
   --foreground: rgb(36 48 43);
   --dbx-foreground-rgb: 36, 48, 43;
@@ -637,7 +743,7 @@ html.theme-sage {
   --dbx-sidebar-header: rgb(228 237 233);
 }
 
-html.theme-sage.dark {
+:is(html, .dbx-theme-preview).theme-sage.dark {
   --background: rgb(27 35 33);
   --foreground: rgb(198 208 204);
   --dbx-foreground-rgb: 198, 208, 204;
@@ -679,7 +785,7 @@ html.theme-sage.dark {
   --dbx-sidebar-header: rgb(33 43 40);
 }
 
-html.theme-amber {
+:is(html, .dbx-theme-preview).theme-amber {
   --background: rgb(255 252 242);
   --foreground: rgb(56 48 32);
   --dbx-foreground-rgb: 56, 48, 32;
@@ -721,7 +827,7 @@ html.theme-amber {
   --dbx-sidebar-header: rgb(242 229 196);
 }
 
-html.theme-amber.dark {
+:is(html, .dbx-theme-preview).theme-amber.dark {
   --background: rgb(37 34 27);
   --foreground: rgb(217 208 188);
   --dbx-foreground-rgb: 217, 208, 188;
@@ -763,7 +869,7 @@ html.theme-amber.dark {
   --dbx-sidebar-header: rgb(46 41 32);
 }
 
-html.theme-blush {
+:is(html, .dbx-theme-preview).theme-blush {
   --background: rgb(255 248 251);
   --foreground: rgb(61 48 56);
   --dbx-foreground-rgb: 61, 48, 56;
@@ -805,7 +911,7 @@ html.theme-blush {
   --dbx-sidebar-header: rgb(243 225 235);
 }
 
-html.theme-blush.dark {
+:is(html, .dbx-theme-preview).theme-blush.dark {
   --background: rgb(42 35 40);
   --foreground: rgb(221 205 214);
   --dbx-foreground-rgb: 221, 205, 214;
@@ -847,7 +953,7 @@ html.theme-blush.dark {
   --dbx-sidebar-header: rgb(52 42 49);
 }
 
-html.theme-vscode {
+:is(html, .dbx-theme-preview).theme-vscode {
   --background: rgb(255 255 255);
   --foreground: rgb(51 51 51);
   --dbx-foreground-rgb: 51, 51, 51;
@@ -890,7 +996,7 @@ html.theme-vscode {
   --dbx-tab-outline: rgb(178 178 178);
 }
 
-html.theme-vscode.dark {
+:is(html, .dbx-theme-preview).theme-vscode.dark {
   --background: rgb(30 30 30);
   --foreground: rgb(204 204 204);
   --dbx-foreground-rgb: 204, 204, 204;
@@ -933,7 +1039,7 @@ html.theme-vscode.dark {
   --dbx-tab-outline: rgb(92 92 92);
 }
 
-html.theme-idea {
+:is(html, .dbx-theme-preview).theme-idea {
   --background: rgb(250 250 250);
   --foreground: rgb(43 43 43);
   --dbx-foreground-rgb: 43, 43, 43;
@@ -975,7 +1081,7 @@ html.theme-idea {
   --dbx-sidebar-header: rgb(229 231 236);
 }
 
-html.theme-idea.dark {
+:is(html, .dbx-theme-preview).theme-idea.dark {
   --background: rgb(43 43 43);
   --foreground: rgb(187 187 187);
   --dbx-foreground-rgb: 187, 187, 187;
@@ -1017,7 +1123,7 @@ html.theme-idea.dark {
   --dbx-sidebar-header: rgb(55 58 60);
 }
 
-html.theme-xcode {
+:is(html, .dbx-theme-preview).theme-xcode {
   --background: rgb(250 252 255);
   --foreground: rgb(31 41 55);
   --dbx-foreground-rgb: 31, 41, 55;
@@ -1059,7 +1165,7 @@ html.theme-xcode {
   --dbx-sidebar-header: rgb(235 240 247);
 }
 
-html.theme-xcode.dark {
+:is(html, .dbx-theme-preview).theme-xcode.dark {
   --background: rgb(31 35 41);
   --foreground: rgb(215 221 231);
   --dbx-foreground-rgb: 215, 221, 231;
@@ -1101,7 +1207,7 @@ html.theme-xcode.dark {
   --dbx-sidebar-header: rgb(42 47 56);
 }
 
-html.theme-jetbrains {
+:is(html, .dbx-theme-preview).theme-jetbrains {
   --background: rgb(248 249 251);
   --foreground: rgb(31 35 40);
   --dbx-foreground-rgb: 31, 35, 40;
@@ -1143,7 +1249,7 @@ html.theme-jetbrains {
   --dbx-sidebar-header: rgb(237 239 243);
 }
 
-html.theme-jetbrains.dark {
+:is(html, .dbx-theme-preview).theme-jetbrains.dark {
   --background: rgb(30 31 34);
   --foreground: rgb(223 225 229);
   --dbx-foreground-rgb: 223, 225, 229;
@@ -1185,7 +1291,7 @@ html.theme-jetbrains.dark {
   --dbx-sidebar-header: rgb(39 41 44);
 }
 
-html.theme-cursor {
+:is(html, .dbx-theme-preview).theme-cursor {
   --background: rgb(251 252 254);
   --foreground: rgb(31 36 45);
   --dbx-foreground-rgb: 31, 36, 45;
@@ -1227,7 +1333,7 @@ html.theme-cursor {
   --dbx-sidebar-header: rgb(238 240 244);
 }
 
-html.theme-cursor.dark {
+:is(html, .dbx-theme-preview).theme-cursor.dark {
   --background: rgb(15 17 26);
   --foreground: rgb(213 215 222);
   --dbx-foreground-rgb: 213, 215, 222;
@@ -1269,7 +1375,7 @@ html.theme-cursor.dark {
   --dbx-sidebar-header: rgb(25 28 38);
 }
 
-html.theme-claude {
+:is(html, .dbx-theme-preview).theme-claude {
   --background: rgb(251 247 239);
   --foreground: rgb(51 43 35);
   --dbx-foreground-rgb: 51, 43, 35;
@@ -1311,7 +1417,7 @@ html.theme-claude {
   --dbx-sidebar-header: rgb(236 226 214);
 }
 
-html.theme-claude.dark {
+:is(html, .dbx-theme-preview).theme-claude.dark {
   --background: rgb(33 31 28);
   --foreground: rgb(216 208 196);
   --dbx-foreground-rgb: 216, 208, 196;
@@ -1452,7 +1558,7 @@ html.theme-claude.dark {
     --dbx-sidebar-header: oklch(0.215 0.005 285);
   }
 
-  html.theme-soft {
+  :is(html, .dbx-theme-preview).theme-soft {
     --background: oklch(0.985 0.003 255);
     --foreground: oklch(0.315 0.018 255);
     --card: oklch(1 0 0);
@@ -1492,7 +1598,7 @@ html.theme-claude.dark {
     --dbx-sidebar-header: oklch(0.94 0.009 255);
   }
 
-  html.theme-soft.dark {
+  :is(html, .dbx-theme-preview).theme-soft.dark {
     --background: oklch(0.245 0.009 260);
     --foreground: oklch(0.835 0.014 260);
     --card: oklch(0.285 0.011 260);

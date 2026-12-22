@@ -4,12 +4,34 @@ export const APP_THEME_STORAGE_KEY = "dbx-theme";
 export const APP_THEME_PALETTE_STORAGE_KEY = "dbx-theme-palette";
 export const APP_CUSTOM_UI_STORAGE_KEY = "dbx-theme-custom-ui";
 export const APP_CUSTOM_UI_DARK_STORAGE_KEY = "dbx-theme-custom-ui-dark";
+export const APP_CUSTOM_UI_NAME_STORAGE_KEY = "dbx-theme-custom-name";
+export const APP_UI_DENSITY_STORAGE_KEY = "dbx-ui-density";
 export const APP_CORNER_STYLE_STORAGE_KEY = "dbx-corner-style";
 
 export type AppThemeMode = "light" | "dark" | "system";
 export type AppThemeAppearance = "light" | "dark";
-export type AppThemePalette = "pearl" | "mist" | "graphite" | "cobalt" | "sage" | "amber" | "blush" | "vscode" | "idea" | "xcode" | "jetbrains" | "cursor" | "claude" | "custom";
+export type AppThemePalette = (typeof APP_THEME_PALETTES)[number]["value"];
 export type AppCornerStyle = "none" | "small" | "large";
+
+export const CUSTOM_UI_NAME_MAX_LENGTH = 32;
+export const APP_UI_DENSITIES = [
+  { value: "compact", labelKey: "grid.columnWidthCompact", rowOffset: -4 },
+  { value: "standard", labelKey: "grid.columnWidthStandard", rowOffset: 0 },
+  { value: "comfortable", labelKey: "grid.columnWidthComfortable", rowOffset: 6 },
+] as const;
+export type AppUiDensity = (typeof APP_UI_DENSITIES)[number]["value"];
+
+export function normalizeAppUiDensity(value: unknown): AppUiDensity {
+  return value === "compact" || value === "comfortable" ? value : "standard";
+}
+
+export function normalizeCustomUiName(value: unknown): string {
+  return typeof value === "string"
+    ? Array.from(value.replace(/[\r\n\t]+/g, " ").trim())
+        .slice(0, CUSTOM_UI_NAME_MAX_LENGTH)
+        .join("")
+    : "";
+}
 
 export interface AppCustomUiColors {
   background: string;
@@ -44,7 +66,7 @@ export interface AppCustomUiColorDef {
 
 export const APP_CUSTOM_UI_COLOR_DEFS: readonly AppCustomUiColorDef[] = [
   { key: "background", varName: "--background", labelKey: "settings.customUiBackground" },
-  { key: "foreground", varName: "--foreground", labelKey: "settings.customUiForeground" },
+  { key: "foreground", varName: "--foreground", rgbVarName: "--dbx-foreground-rgb", labelKey: "settings.customUiForeground" },
   { key: "primary", varName: "--primary", rgbVarName: "--dbx-primary-rgb", labelKey: "settings.customUiPrimary" },
   { key: "border", varName: "--border", labelKey: "settings.customUiBorder" },
   { key: "sidebar", varName: "--sidebar", labelKey: "settings.customUiSidebar" },
@@ -108,6 +130,16 @@ function rgbValue(hex: string): string {
   return appCustomUiColorValue(hex).color;
 }
 
+// Fade helper text only as far as the main and sidebar surfaces allow.
+function mutedText(colors: AppCustomUiColors, secondary: string): string {
+  const { foreground, background, sidebar } = colors;
+  for (const weight of [0.4, 0.3, 0.2, 0.1]) {
+    const muted = mixHex(foreground, background, weight);
+    if ([background, secondary, sidebar].every((surface) => wcagContrastRatio(muted, surface) >= 4.5)) return muted;
+  }
+  return rgbValue(foreground);
+}
+
 export function deriveCustomUiColors(colors: AppCustomUiColors): Record<string, string> {
   const { background, foreground, primary, border, sidebar } = colors;
   const card = mixHex(background, foreground, 0.03);
@@ -129,7 +161,7 @@ export function deriveCustomUiColors(colors: AppCustomUiColors): Record<string, 
     "--secondary": secondary,
     "--secondary-foreground": rgbValue(foreground),
     "--muted": secondary,
-    "--muted-foreground": mixHex(foreground, background, 0.58),
+    "--muted-foreground": mutedText(colors, secondary),
     "--accent": accent,
     "--accent-foreground": rgbValue(foreground),
     "--primary-foreground": rgbValue(primaryFg),
@@ -151,31 +183,26 @@ export function deriveCustomUiColors(colors: AppCustomUiColors): Record<string, 
   };
 }
 
-export type AppThemePaletteOption = {
-  value: AppThemePalette;
-  labelKey: string;
-  className: string | null;
-  previewColor: string;
-};
+export const APP_THEME_PALETTES = [
+  { value: "pearl", labelKey: "settings.themePalettePearl", className: null },
+  { value: "mist", labelKey: "settings.themePaletteMist", className: "theme-soft" },
+  { value: "graphite", labelKey: "settings.themePaletteGraphite", className: "theme-graphite" },
+  { value: "cobalt", labelKey: "settings.themePaletteCobalt", className: "theme-cobalt" },
+  { value: "sage", labelKey: "settings.themePaletteSage", className: "theme-sage" },
+  { value: "amber", labelKey: "settings.themePaletteAmber", className: "theme-amber" },
+  { value: "blush", labelKey: "settings.themePaletteBlush", className: "theme-blush" },
+  { value: "iris", labelKey: "settings.themePaletteIris", className: "theme-iris" },
+  { value: "lagoon", labelKey: "settings.themePaletteLagoon", className: "theme-lagoon" },
+  { value: "vscode", labelKey: "settings.themePaletteVscode", className: "theme-vscode" },
+  { value: "idea", labelKey: "settings.themePaletteIdea", className: "theme-idea" },
+  { value: "xcode", labelKey: "settings.themePaletteXcode", className: "theme-xcode" },
+  { value: "jetbrains", labelKey: "settings.themePaletteJetbrains", className: "theme-jetbrains" },
+  { value: "cursor", labelKey: "settings.themePaletteCursor", className: "theme-cursor" },
+  { value: "claude", labelKey: "settings.themePaletteClaude", className: "theme-claude" },
+  { value: "custom", labelKey: "settings.themePaletteCustom", className: null },
+] as const;
 
-export const APP_THEME_PALETTES: AppThemePaletteOption[] = [
-  { value: "pearl", labelKey: "settings.themePalettePearl", className: null, previewColor: "#ffffff" },
-  { value: "mist", labelKey: "settings.themePaletteMist", className: "theme-soft", previewColor: "#e4eaf2" },
-  { value: "graphite", labelKey: "settings.themePaletteGraphite", className: "theme-graphite", previewColor: "#d8dce4" },
-  { value: "cobalt", labelKey: "settings.themePaletteCobalt", className: "theme-cobalt", previewColor: "#d8e6f7" },
-  { value: "sage", labelKey: "settings.themePaletteSage", className: "theme-sage", previewColor: "#dbe9e2" },
-  { value: "amber", labelKey: "settings.themePaletteAmber", className: "theme-amber", previewColor: "#f4e4b8" },
-  { value: "blush", labelKey: "settings.themePaletteBlush", className: "theme-blush", previewColor: "#f4d9e6" },
-  { value: "vscode", labelKey: "settings.themePaletteVscode", className: "theme-vscode", previewColor: "#007acc" },
-  { value: "idea", labelKey: "settings.themePaletteIdea", className: "theme-idea", previewColor: "#4b6eaf" },
-  { value: "xcode", labelKey: "settings.themePaletteXcode", className: "theme-xcode", previewColor: "#0a84ff" },
-  { value: "jetbrains", labelKey: "settings.themePaletteJetbrains", className: "theme-jetbrains", previewColor: "#7b61ff" },
-  { value: "cursor", labelKey: "settings.themePaletteCursor", className: "theme-cursor", previewColor: "#6ba4ff" },
-  { value: "claude", labelKey: "settings.themePaletteClaude", className: "theme-claude", previewColor: "#c47a50" },
-  { value: "custom", labelKey: "settings.themePaletteCustom", className: null, previewColor: "#171717" },
-];
-
-export const APP_THEME_PALETTE_CLASS_NAMES = APP_THEME_PALETTES.map((palette) => palette.className).filter((className): className is string => Boolean(className));
+export const APP_THEME_PALETTE_CLASS_NAMES = APP_THEME_PALETTES.map((palette) => palette.className).filter((className) => className !== null);
 
 export function normalizeAppThemeMode(value: string | null): AppThemeMode {
   if (value === "soft-light") return "light";
@@ -185,33 +212,20 @@ export function normalizeAppThemeMode(value: string | null): AppThemeMode {
   return "light";
 }
 
-export function normalizeAppThemePalette(value: string | null): AppThemePalette {
-  if (
-    value === "mist" ||
-    value === "graphite" ||
-    value === "cobalt" ||
-    value === "sage" ||
-    value === "amber" ||
-    value === "blush" ||
-    value === "vscode" ||
-    value === "idea" ||
-    value === "xcode" ||
-    value === "jetbrains" ||
-    value === "cursor" ||
-    value === "claude" ||
-    value === "custom" ||
-    value === "pearl"
-  )
-    return value;
-  return "pearl";
+export function isAppThemePalette(value: unknown): value is AppThemePalette {
+  return APP_THEME_PALETTES.some((option) => option.value === value);
 }
 
-export function normalizeAppCustomUiColors(value: unknown): AppCustomUiColors {
+export function normalizeAppThemePalette(value: string | null): AppThemePalette {
+  return isAppThemePalette(value) ? value : "pearl";
+}
+
+export function normalizeAppCustomUiColors(value: unknown, defaults = DEFAULT_APP_CUSTOM_UI_COLORS): AppCustomUiColors {
   const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const out = {} as AppCustomUiColors;
   for (const key of Object.keys(DEFAULT_APP_CUSTOM_UI_COLORS) as (keyof AppCustomUiColors)[]) {
     const candidate = source[key];
-    out[key] = typeof candidate === "string" && /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : DEFAULT_APP_CUSTOM_UI_COLORS[key];
+    out[key] = typeof candidate === "string" && /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : defaults[key];
   }
   return out;
 }

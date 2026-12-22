@@ -1352,8 +1352,8 @@ function showDropInside(targetId: string) {
 </script>
 
 <template>
-  <div class="h-full flex flex-col overflow-hidden border-l bg-background select-none">
-    <div class="h-9 flex items-center gap-1 px-2 border-b shrink-0 bg-muted/20">
+  <div class="sql-library-panel h-full flex flex-col overflow-hidden border-l bg-background select-none">
+    <div class="workbench-panel-header h-9 flex items-center gap-1 px-2 border-b shrink-0 bg-muted/20">
       <span class="text-[13px] font-medium">{{ t("sqlLibrary.title") }}</span>
       <HelpTooltip :label="t('sqlLibrary.storageHelp')" side="bottom" :side-offset="4" trigger-class="h-4 w-4" content-class="max-w-[320px] whitespace-pre-line">
         {{ t("sqlLibrary.storageHelp") }}

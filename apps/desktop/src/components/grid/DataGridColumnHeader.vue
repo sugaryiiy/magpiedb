@@ -131,11 +131,11 @@ const emit = defineEmits<{
 }
 
 .data-grid-header-cell--dark {
-  background-color: rgb(32, 32, 34) !important;
+  background-color: var(--data-grid-header-bg, rgb(32, 32, 34)) !important;
 }
 
 .data-grid-header-cell--dark:hover {
-  background-color: rgb(46, 47, 51) !important;
+  background-color: var(--data-grid-hover-bg, rgb(46, 47, 51)) !important;
 }
 
 .data-grid-header-cell--selected {

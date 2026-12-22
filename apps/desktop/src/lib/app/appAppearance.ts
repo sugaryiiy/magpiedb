@@ -1,6 +1,6 @@
 import { safeLocalStorageGet, safeLocalStorageSet } from "@/lib/backend/safeStorage";
 import { isTauriRuntime } from "@/lib/backend/tauriRuntime";
-import { APP_CORNER_STYLE_STORAGE_KEY, APP_CUSTOM_UI_DARK_STORAGE_KEY, APP_CUSTOM_UI_STORAGE_KEY, APP_THEME_PALETTE_STORAGE_KEY, APP_THEME_STORAGE_KEY, type AppCustomUiColors, type AppCornerStyle, type AppThemeMode, type AppThemePalette } from "@/lib/app/appTheme";
+import { APP_CORNER_STYLE_STORAGE_KEY, APP_CUSTOM_UI_DARK_STORAGE_KEY, APP_CUSTOM_UI_STORAGE_KEY, APP_THEME_PALETTE_STORAGE_KEY, APP_THEME_STORAGE_KEY, isAppThemePalette, type AppCustomUiColors, type AppCornerStyle, type AppThemeMode, type AppThemePalette } from "@/lib/app/appTheme";
 
 export interface AppAppearanceSettings {
   locale?: string | null;
@@ -33,25 +33,6 @@ function nonEmptyString(value: unknown): value is string {
 
 function validThemeMode(value: unknown): value is AppThemeMode {
   return value === "light" || value === "dark" || value === "system" || value === "soft-light" || value === "soft-dark" || value === "soft-system";
-}
-
-function validThemePalette(value: unknown): value is AppThemePalette {
-  return (
-    value === "pearl" ||
-    value === "mist" ||
-    value === "graphite" ||
-    value === "cobalt" ||
-    value === "sage" ||
-    value === "amber" ||
-    value === "blush" ||
-    value === "vscode" ||
-    value === "idea" ||
-    value === "xcode" ||
-    value === "jetbrains" ||
-    value === "cursor" ||
-    value === "claude" ||
-    value === "custom"
-  );
 }
 
 function validCornerStyle(value: unknown): value is AppCornerStyle {
@@ -87,7 +68,7 @@ function backendField<T>(settings: Record<string, unknown>, camelCase: string, s
 function setLocalAppearance(patch: AppAppearanceSettingsPatch) {
   if (nonEmptyString(patch.locale)) safeLocalStorageSet("dbx-locale", patch.locale);
   if (validThemeMode(patch.themeMode)) safeLocalStorageSet(APP_THEME_STORAGE_KEY, patch.themeMode);
-  if (validThemePalette(patch.themePalette)) safeLocalStorageSet(APP_THEME_PALETTE_STORAGE_KEY, patch.themePalette);
+  if (isAppThemePalette(patch.themePalette)) safeLocalStorageSet(APP_THEME_PALETTE_STORAGE_KEY, patch.themePalette);
   if (patch.customUiColors && typeof patch.customUiColors === "object") {
     safeLocalStorageSet(APP_CUSTOM_UI_STORAGE_KEY, JSON.stringify(patch.customUiColors));
   }
@@ -133,8 +114,8 @@ export async function hydrateAppAppearance(): Promise<void> {
       else if (validThemeMode(local.themeMode)) migrate.themeMode = local.themeMode;
 
       const themePalette = backendField<string>(backend, "themePalette", "theme_palette");
-      if (validThemePalette(themePalette)) setLocalAppearance({ themePalette });
-      else if (validThemePalette(local.themePalette)) migrate.themePalette = local.themePalette;
+      if (isAppThemePalette(themePalette)) setLocalAppearance({ themePalette });
+      else if (isAppThemePalette(local.themePalette)) migrate.themePalette = local.themePalette;
 
       const customUiColors = backendField<AppCustomUiColors>(backend, "customUiColors", "custom_ui_colors");
       if (customUiColors && typeof customUiColors === "object" && !Array.isArray(customUiColors)) setLocalAppearance({ customUiColors });

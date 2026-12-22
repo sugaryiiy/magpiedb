@@ -30,6 +30,7 @@ import {
   Palette,
   PanelLeft,
   Pencil,
+  Pipette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -141,7 +142,6 @@ import {
   forgetWebdavSyncSecretsPassphrase,
   forgetWebdavSavedPassword,
   getAppSupportInfo,
-  checkBackgroundImage,
   cloudSyncLocalCatalog,
   localBackupExport,
   localBackupImport,
@@ -240,8 +240,8 @@ import McpDatabaseScopePicker from "@/components/settings/McpDatabaseScopePicker
 import McpAuthorizationStepper from "@/components/settings/McpAuthorizationStepper.vue";
 import ScheduledDatabaseBackupSettings from "@/components/backup/ScheduledDatabaseBackupSettings.vue";
 import SqlFormatterSettingsPanel from "./SqlFormatterSettingsPanel.vue";
-import { APP_CUSTOM_UI_COLOR_DEFS, APP_THEME_PALETTES, type AppCornerStyle, type AppCustomUiColors, type AppThemeAppearance, type AppThemeMode, type AppThemePalette } from "@/lib/app/appTheme";
-import { BACKGROUND_IMAGE_DISPLAY_MODES, BACKGROUND_IMAGE_STORAGE_LIMIT_BYTES, defaultBackgroundImageSettings, normalizeBackgroundImageDisplayMode, type BackgroundImageSettings } from "@/lib/app/appBackgroundImage";
+import { APP_UI_DENSITIES, readableTextOn, type AppCornerStyle, type AppThemeAppearance, type AppThemeMode, type AppThemePalette } from "@/lib/app/appTheme";
+import { isLocalBackgroundPath, type BackgroundDraftFile, type BackgroundImageSettings } from "@/lib/app/appBackgroundImage";
 import {
   editorSettingsDraftChanged,
   editorSettingsDraftFromSettings,
@@ -290,6 +290,8 @@ import { apiUrl } from "@/lib/common/webPath";
 import { DEFAULT_UI_FONT_FAMILY, normalizeCustomFontFamilyInput, readableFontFamily, SYSTEM_UI_FONT_FAMILY } from "@/lib/app/appFonts";
 import { buildFontFamilyOptions, displayFontFamily, isPresetFontFamily, loadSystemFontNames } from "@/lib/app/fontFamilyOptions";
 import { buildAppSupportInfoRows, formatAppSupportInfoForClipboard, type AppSupportInfoLabels } from "@/lib/app/supportInfo";
+import BackgroundImagePanel from "@/components/settings/BackgroundImagePanel.vue";
+import ThemePalettePanel from "@/components/settings/ThemePalettePanel.vue";
 import FontSettingsPanel from "@/components/settings/FontSettingsPanel.vue";
 import { useUiFontFamilyPreview } from "@/composables/useUiFontFamilyPreview";
 import { useMeasuredWidth } from "@/composables/useMeasuredWidth";
@@ -317,31 +319,11 @@ const hasSqlServerConnection = computed(() => connectionStore.connections.some((
 const savedSqlStore = useSavedSqlStore();
 const promptTemplateStore = usePromptTemplateStore();
 const tunnelProfileStore = useTunnelProfileStore();
-const { isDark, themeMode, themePalette, activeCustomUiColors, cornerStyle, setThemeMode, setThemePalette, previewThemePalette, clearThemePalettePreview, setCustomUiColors, resetCustomUiColors, setCornerStyle } = useTheme();
+const { isDark, themeMode, themePalette, cornerStyle, uiDensity, setUiDensity, setThemeMode, setCornerStyle } = useTheme();
 const { previewUiFontFamily, clearUiFontFamilyPreview } = useUiFontFamilyPreview();
 const APPEARANCE_POINTER_PREVIEW_DELAY_MS = 80;
-const themePaletteOptionPreview = createDelayedPreview<AppThemePalette>(previewThemePalette, APPEARANCE_POINTER_PREVIEW_DELAY_MS);
 const uiFontOptionPreview = createDelayedPreview<string>(previewUiFontFamily, APPEARANCE_POINTER_PREVIEW_DELAY_MS);
 const localeOptionPreview = createDelayedPreview<Locale>((value) => void previewLocale(value), APPEARANCE_POINTER_PREVIEW_DELAY_MS);
-
-function updateCustomUiColor(key: keyof AppCustomUiColors, value: string) {
-  setCustomUiColors({ ...activeCustomUiColors.value, [key]: value });
-}
-
-function onThemePaletteSelect(value: unknown) {
-  if (typeof value !== "string") return;
-  themePaletteOptionPreview.cancel();
-  setThemePalette(value as AppThemePalette);
-}
-
-function onThemePaletteOpenChange(open: boolean) {
-  if (!open) clearThemePaletteOptionPreview();
-}
-
-function clearThemePaletteOptionPreview() {
-  themePaletteOptionPreview.cancel();
-  clearThemePalettePreview();
-}
 
 function clearUiFontOptionPreview() {
   uiFontOptionPreview.cancel();
@@ -357,15 +339,6 @@ function onLocaleOpenChange(open: boolean) {
   if (!open) restoreLocaleOptionPreview();
 }
 
-const appThemePaletteOptions = computed(
-  (): Array<{ value: AppThemePalette; label: string; previewColor: string }> =>
-    APP_THEME_PALETTES.map((palette) => ({
-      value: palette.value,
-      label: t(palette.labelKey),
-      previewColor: palette.previewColor,
-    })),
-);
-const selectedThemePaletteOption = computed(() => appThemePaletteOptions.value.find((option) => option.value === themePalette.value) ?? appThemePaletteOptions.value[0]);
 const selectedLocaleOption = computed(() => LOCALE_OPTIONS.find((locale) => locale.value === currentLocale()) ?? LOCALE_OPTIONS[0]);
 const appThemeModeOptions = computed(() => [
   { value: "light" as AppThemeMode, label: t("toolbar.themeLight"), icon: Sun },
@@ -429,10 +402,10 @@ const isSettingsPage = computed(() => props.variant === "page");
 const settingsVisible = computed(() => isSettingsPage.value || props.open === true);
 const settingsRootComponent = computed(() => (isSettingsPage.value ? "div" : Dialog));
 const settingsRootProps = computed(() => (isSettingsPage.value ? {} : { open: props.open === true }));
-const settingsRootClass = computed(() => (isSettingsPage.value ? "h-full min-h-0 overflow-hidden bg-background" : ""));
+const settingsRootClass = computed(() => (isSettingsPage.value ? "settings-page h-full min-h-0 overflow-hidden bg-background" : ""));
 const settingsContentComponent = computed(() => (isSettingsPage.value ? "div" : DialogContent));
 const settingsContentClass = computed(() =>
-  isSettingsPage.value ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden bg-background p-4" : "h-[min(660px,calc(var(--dbx-viewport-height)-80px))] !max-w-[min(920px,calc(100vw-32px))] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:!max-w-[min(920px,calc(100vw-48px))]",
+  isSettingsPage.value ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4" : "h-[min(660px,calc(var(--dbx-viewport-height)-80px))] !max-w-[min(920px,calc(100vw-32px))] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:!max-w-[min(920px,calc(100vw-48px))]",
 );
 const settingsTitleComponent = computed(() => (isSettingsPage.value ? "h2" : DialogTitle));
 
@@ -532,11 +505,7 @@ const editUiFontFamily = ref(settingsStore.editorSettings.uiFontFamily);
 const editUiScale = ref(settingsStore.editorSettings.uiScale);
 const editTheme = ref(settingsStore.editorSettings.theme);
 const editBackgroundImage = ref<BackgroundImageSettings>(cloneBackgroundImageDraft(settingsStore.editorSettings.backgroundImage));
-const backgroundImageTransparencyPercent = computed(() => Math.round((1 - editBackgroundImage.value.opacity) * 100));
-const backgroundImageFileMissing = ref(false);
-// Set when the draft clears a configured image; the stored copy is only
-// deleted once the change is actually applied.
-let pendingBackgroundImageCleanup: string | null = null;
+const backgroundFile = shallowRef<BackgroundDraftFile | null>(null);
 const editCustomThemes = ref<CustomTheme[]>([...(settingsStore.editorSettings.customThemes.length > 0 ? settingsStore.editorSettings.customThemes : DEFAULT_CUSTOM_THEMES)]);
 const editActiveCustomThemeId = ref(settingsStore.editorSettings.activeCustomThemeId);
 const editDataGridTypeColorSchemes = ref<DataGridTypeColorScheme[]>(cloneDataGridTypeColorSchemes(settingsStore.editorSettings.dataGridTypeColorSchemes));
@@ -654,6 +623,7 @@ const editDataGridCellDetailDialogDefault = ref(settingsStore.editorSettings.dat
 const editDataGridCrosshairHighlight = ref(settingsStore.editorSettings.dataGridCrosshairHighlight);
 const editDataGridStripedRows = ref(settingsStore.editorSettings.dataGridStripedRows);
 const editDataGridZebraRowBg = ref(settingsStore.editorSettings.dataGridZebraRowBg);
+const editDataGridSelectedRowBg = ref(settingsStore.editorSettings.dataGridSelectedRowBg);
 const editPageSize = ref(settingsStore.editorSettings.pageSize);
 const editTableOpenPageSize = ref(settingsStore.editorSettings.tableOpenPageSize);
 const editTableOpenSortMode = ref(settingsStore.editorSettings.tableOpenSortMode);
@@ -1018,6 +988,7 @@ function currentEditorSettingsDraft(): EditorSettingsDraft {
     dataGridCrosshairHighlight: editDataGridCrosshairHighlight.value,
     dataGridStripedRows: editDataGridStripedRows.value,
     dataGridZebraRowBg: editDataGridZebraRowBg.value,
+    dataGridSelectedRowBg: editDataGridSelectedRowBg.value,
     flatteningMultiLineText: editFlatteningMultiLineText.value,
     dataGridShowWhitespace: editDataGridShowWhitespace.value,
     pageSize: editPageSize.value,
@@ -1117,81 +1088,6 @@ watch(
 // --- Background image draft state ---
 function cloneBackgroundImageDraft(settings: BackgroundImageSettings): BackgroundImageSettings {
   return JSON.parse(JSON.stringify(settings)) as BackgroundImageSettings;
-}
-
-async function checkBackgroundImageFileExists() {
-  const filePath = editBackgroundImage.value.filePath;
-  if (!filePath) {
-    backgroundImageFileMissing.value = false;
-    return;
-  }
-  try {
-    backgroundImageFileMissing.value = !(await checkBackgroundImage(filePath));
-  } catch {
-    backgroundImageFileMissing.value = true;
-  }
-}
-
-async function pickBackgroundImage() {
-  try {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: t("settings.backgroundImageFilterName"), extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif"] }],
-    });
-    if (Array.isArray(selected) || typeof selected !== "string" || !selected) return;
-    try {
-      const { stat } = await import("@tauri-apps/plugin-fs");
-      const metadata = await stat(selected);
-      if (metadata.size > BACKGROUND_IMAGE_STORAGE_LIMIT_BYTES) {
-        toast(t("settings.backgroundImageTooLarge"), 4000);
-        return;
-      }
-    } catch {
-      // The Rust command re-validates; keep going so it can produce the error.
-    }
-    const info = await saveBackgroundImage(selected);
-    editBackgroundImage.value = {
-      ...defaultBackgroundImageSettings(),
-      opacity: editBackgroundImage.value.opacity,
-      blur: editBackgroundImage.value.blur,
-      displayMode: editBackgroundImage.value.displayMode,
-      filePath: info.storedPath,
-      fileName: info.fileName,
-    };
-    backgroundImageFileMissing.value = false;
-  } catch (error) {
-    // Surface every failure (missing command in a stale binary, fs scope, copy
-    // errors): Tauri rejections are plain strings, so String() keeps the detail.
-    console.error("[dbx] background image selection failed", error);
-    toast(`${t("settings.backgroundImageSaveFailed")}: ${error instanceof Error ? error.message : String(error)}`, 6000);
-  }
-}
-
-function clearBackgroundImageDraft() {
-  const previousPath = editBackgroundImage.value.filePath;
-  editBackgroundImage.value = {
-    ...defaultBackgroundImageSettings(),
-    opacity: editBackgroundImage.value.opacity,
-    blur: editBackgroundImage.value.blur,
-    displayMode: editBackgroundImage.value.displayMode,
-  };
-  backgroundImageFileMissing.value = false;
-  if (previousPath) pendingBackgroundImageCleanup = previousPath;
-}
-
-function updateBackgroundImageDisplayMode(mode: unknown) {
-  editBackgroundImage.value = { ...editBackgroundImage.value, displayMode: normalizeBackgroundImageDisplayMode(mode) };
-}
-
-// Slider shows surface transparency (100% = wallpaper most visible); the stored
-// field stays surface opacity, so the value is inverted on the way in/out.
-function updateBackgroundImageTransparency(transparencyPercent: number) {
-  editBackgroundImage.value = { ...editBackgroundImage.value, opacity: Math.min(1, Math.max(0.05, 1 - transparencyPercent / 100)) };
-}
-
-function updateBackgroundImageBlur(value: number) {
-  editBackgroundImage.value = { ...editBackgroundImage.value, blur: Math.min(20, Math.max(0, Math.round(value))) };
 }
 
 const snippetDialogOpen = ref(false);
@@ -1563,7 +1459,7 @@ function syncEditorSettingsDraftFromStore() {
   editUiScale.value = settingsStore.editorSettings.uiScale;
   editTheme.value = settingsStore.editorSettings.theme;
   editBackgroundImage.value = cloneBackgroundImageDraft(settingsStore.editorSettings.backgroundImage);
-  pendingBackgroundImageCleanup = null;
+  backgroundFile.value = null;
   editCustomThemes.value = [...(settingsStore.editorSettings.customThemes.length > 0 ? settingsStore.editorSettings.customThemes : DEFAULT_CUSTOM_THEMES)];
   editActiveCustomThemeId.value = settingsStore.editorSettings.activeCustomThemeId || editCustomThemes.value[0]?.id || "default";
   editExecuteMode.value = settingsStore.editorSettings.executeMode;
@@ -1630,6 +1526,7 @@ function syncEditorSettingsDraftFromStore() {
   editDataGridCrosshairHighlight.value = settingsStore.editorSettings.dataGridCrosshairHighlight;
   editDataGridStripedRows.value = settingsStore.editorSettings.dataGridStripedRows;
   editDataGridZebraRowBg.value = settingsStore.editorSettings.dataGridZebraRowBg;
+  editDataGridSelectedRowBg.value = settingsStore.editorSettings.dataGridSelectedRowBg;
   editFlatteningMultiLineText.value = settingsStore.editorSettings.flatteningMultiLineText;
   editDataGridShowWhitespace.value = settingsStore.editorSettings.dataGridShowWhitespace;
   editPageSize.value = settingsStore.editorSettings.pageSize;
@@ -1782,6 +1679,7 @@ const editorSettingsDraftRefs: EditorSettingsDraftRefMap = {
   dataGridCrosshairHighlight: editDataGridCrosshairHighlight,
   dataGridStripedRows: editDataGridStripedRows,
   dataGridZebraRowBg: editDataGridZebraRowBg,
+  dataGridSelectedRowBg: editDataGridSelectedRowBg,
   pageSize: editPageSize,
   tableOpenPageSize: editTableOpenPageSize,
   tableOpenSortMode: editTableOpenSortMode,
@@ -1900,7 +1798,6 @@ watch(
     } else {
       historyRetention.discard();
       mcpHistoryRetention.discard();
-      clearThemePaletteOptionPreview();
       clearUiFontOptionPreview();
       restoreLocaleOptionPreview();
     }
@@ -1912,7 +1809,6 @@ watch(
   () => settingsStore.settingsPageActive,
   (active) => {
     if (isSettingsPage.value && !active) {
-      clearThemePaletteOptionPreview();
       clearUiFontOptionPreview();
       restoreLocaleOptionPreview();
     }
@@ -2162,8 +2058,31 @@ async function persistSettings() {
   const sidebarObjectDisplayChanged = editorSettingsPatch.sidebarObjectDisplay !== undefined && editorSettingsPatch.sidebarObjectDisplay !== settingsStore.editorSettings.sidebarObjectDisplay;
   const sidebarTablePageSizeChanged = editSidebarTablePageSize.value !== (settingsStore.desktopSettings.sidebar_table_page_size ?? DEFAULT_SIDEBAR_TABLE_PAGE_SIZE);
   if (Object.keys(editorSettingsPatch).length > 0) {
-    settingsStore.updateEditorSettings(editorSettingsPatch);
-    await settingsStore.persistEditorSettings();
+    const wallpaper = editorSettingsPatch.backgroundImage;
+    if (wallpaper) {
+      const previous = settingsStore.editorSettings.backgroundImage.filePath;
+      const pending = backgroundFile.value;
+      // Save the new bytes before publishing the setting. Keep the original
+      // available until the settings transaction has actually committed.
+      if (pending && pending.path === wallpaper.filePath) {
+        try {
+          await saveBackgroundImage(pending.path, pending.file);
+        } catch {
+          throw new Error(t("settings.backgroundImageSaveFailed"));
+        }
+      }
+      try {
+        await settingsStore.updateEditorSettingsAndPersist(editorSettingsPatch);
+      } catch (error) {
+        if (pending && pending.path === wallpaper.filePath) await clearBackgroundImage(pending.path);
+        throw error;
+      }
+      if (pending === backgroundFile.value) backgroundFile.value = null;
+      if (isLocalBackgroundPath(previous) && previous !== wallpaper.filePath) void clearBackgroundImage(previous);
+    } else {
+      settingsStore.updateEditorSettings(editorSettingsPatch);
+      await settingsStore.persistEditorSettings();
+    }
     editEditorSettingsBase.value = editorSettingsDraftFromSettings(settingsStore.editorSettings);
     // updateEditorSettings clamps out-of-range values; reflect the clamped
     // result back into the input so an out-of-range draft doesn't keep
@@ -2173,11 +2092,6 @@ async function persistSettings() {
     // 落盘值，避免面板卡在“未保存”无法应用（#9881）。
     editShortcuts.value = normalizeShortcutSettings(settingsStore.editorSettings.shortcuts);
     editShortcutKeymap.value = settingsStore.editorSettings.shortcutKeymap ?? defaultShortcutKeymap();
-  }
-  if (pendingBackgroundImageCleanup) {
-    const cleanupPath = pendingBackgroundImageCleanup;
-    pendingBackgroundImageCleanup = null;
-    void clearBackgroundImage(cleanupPath).catch(() => {});
   }
   const metadataCacheMaxMemoryMb = normalizeMetadataCacheMemoryMb(editMetadataCacheMaxMemoryMb.value);
   await settingsStore.updateDesktopSettings({
@@ -2375,6 +2289,7 @@ function resetDefaultsForTab(tab: SettingsCategory) {
     editDataGridCrosshairHighlight.value = DEFAULT_EDITOR_SETTINGS.dataGridCrosshairHighlight;
     editDataGridStripedRows.value = DEFAULT_EDITOR_SETTINGS.dataGridStripedRows;
     editDataGridZebraRowBg.value = DEFAULT_EDITOR_SETTINGS.dataGridZebraRowBg;
+    editDataGridSelectedRowBg.value = DEFAULT_EDITOR_SETTINGS.dataGridSelectedRowBg;
     editFlatteningMultiLineText.value = DEFAULT_EDITOR_SETTINGS.flatteningMultiLineText;
     editDataGridShowWhitespace.value = DEFAULT_EDITOR_SETTINGS.dataGridShowWhitespace;
     editPageSize.value = DEFAULT_EDITOR_SETTINGS.pageSize;
@@ -2496,6 +2411,7 @@ function resetAllDefaults() {
   editDataGridCrosshairHighlight.value = DEFAULT_EDITOR_SETTINGS.dataGridCrosshairHighlight;
   editDataGridStripedRows.value = DEFAULT_EDITOR_SETTINGS.dataGridStripedRows;
   editDataGridZebraRowBg.value = DEFAULT_EDITOR_SETTINGS.dataGridZebraRowBg;
+  editDataGridSelectedRowBg.value = DEFAULT_EDITOR_SETTINGS.dataGridSelectedRowBg;
   editFlatteningMultiLineText.value = DEFAULT_EDITOR_SETTINGS.flatteningMultiLineText;
   editDataGridShowWhitespace.value = DEFAULT_EDITOR_SETTINGS.dataGridShowWhitespace;
   editPageSize.value = DEFAULT_EDITOR_SETTINGS.pageSize;
@@ -3084,13 +3000,6 @@ const settingsTabsWithApplyFooter = new Set<SettingsCategory>(["editor", "format
 
 function hasSettingsApplyFooter(value: SettingsCategory): boolean {
   return settingsTabsWithApplyFooter.has(value);
-}
-
-function settingsCategoryButton(value: SettingsCategory): string {
-  return [
-    "settings-category-button w-auto shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm transition-colors lg:w-full",
-    value === activeSettingsTab.value ? "settings-category-button--active bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-  ].join(" ");
 }
 
 const settingsSearchQuery = ref("");
@@ -4400,7 +4309,9 @@ const changingPassword = ref(false);
 
 async function scrollToInitialSettingsSection() {
   await nextTick();
-  if (props.initialSection === "font-settings") {
+  if (props.initialSection === "theme-settings") {
+    await revealSettingsSearchTarget({ id: "appearance-color-theme", category: "appearance", title: t("settings.colorTheme"), description: t("settings.themePaletteHint"), categoryLabel: t("settings.appearanceTab"), targetId: "theme-settings" });
+  } else if (props.initialSection === "font-settings") {
     await revealSettingsSearchTarget({ id: "appearance-font-settings", category: "appearance", title: t("settings.fontSettingsTitle"), description: t("settings.fontSettingsDescription"), categoryLabel: t("settings.appearanceTab"), targetId: "font-settings" });
   } else if (props.initialSection === "welcome-page-settings") {
     await revealSettingsSearchTarget({ id: "appearance-welcome-page", category: "appearance", title: t("settings.welcomePage"), description: t("settings.welcomePageDescription"), categoryLabel: t("settings.appearanceTab"), targetId: "welcome-page-settings" });
@@ -4582,11 +4493,9 @@ watch(
 
 onMounted(() => {
   void refreshWebDavPasswordStatus();
-  void checkBackgroundImageFileExists();
 });
 
 onUnmounted(() => {
-  clearThemePaletteOptionPreview();
   clearUiFontOptionPreview();
   restoreLocaleOptionPreview();
   cleanupTableColumnTemplatePointerDrag();
@@ -5936,7 +5845,14 @@ onUnmounted(() => {
 
       <div class="settings-layout flex min-h-0 flex-1 flex-col gap-3 overflow-visible lg:flex-row">
         <nav class="settingsCategoryNav settings-category-nav flex min-h-0 shrink-0 gap-1 overflow-x-auto border-b pb-3 lg:w-52 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-b-0 lg:border-r lg:pb-0 lg:pr-3">
-          <button v-for="category in settingsCategoryNav" :key="category.value" type="button" :class="settingsCategoryButton(category.value)" @click="onSettingsCategoryClick(category.value)">
+          <button
+            v-for="category in settingsCategoryNav"
+            :key="category.value"
+            type="button"
+            class="settings-category-button w-auto shrink-0 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:w-full"
+            :aria-current="category.value === activeSettingsTab ? 'page' : undefined"
+            @click="onSettingsCategoryClick(category.value)"
+          >
             {{ category.label }}
           </button>
         </nav>
@@ -6737,24 +6653,80 @@ onUnmounted(() => {
             </section>
 
             <section v-else-if="activeSettingsTab === 'appearance'" class="settings-appearance-section flex flex-col gap-4 py-2" data-settings-search-id="appearance" :class="settingsSearchTargetClass('appearance')">
-              <div data-settings-search-id="font-settings" :class="settingsSearchTargetClass('font-settings')">
-                <FontSettingsPanel
-                  :ui-font-family="editUiFontFamily"
-                  :editor-font-family="editFontFamily"
-                  :table-font-family="editTableFontFamily"
-                  :editor-font-size="editFontSize"
-                  :system-fonts="systemFonts"
-                  :loading="systemFontsLoading"
-                  @update:ui-font-family="onUiFontFamilyChange"
-                  @update:editor-font-family="onFontFamilyChange"
-                  @update:table-font-family="onTableFontFamilyChange"
-                  @update:editor-font-size="editFontSize = $event"
-                  @load-fonts="loadSystemFontOptions"
-                  @reset="resetFontSettings"
-                />
-              </div>
-              <Separator />
+              <div data-settings-search-id="theme-settings" :class="['space-y-4', settingsSearchTargetClass('theme-settings')]">
+                <div class="settings-appearance-theme-grid">
+                  <div class="settings-appearance-group min-w-0">
+                    <Label>{{ t("settings.theme") }}</Label>
+                    <div class="settings-appearance-button-row flex gap-2">
+                      <Button
+                        v-for="option in appThemeModeOptions"
+                        :key="option.value"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="settings-choice-button h-8 gap-1.5 px-3"
+                        :class="themeMode === option.value ? 'dbx-choice-selected' : 'text-foreground'"
+                        :aria-pressed="themeMode === option.value"
+                        @click="setThemeMode(option.value)"
+                      >
+                        <component :is="option.icon" class="h-3.5 w-3.5" />
+                        {{ option.label }}
+                      </Button>
+                    </div>
+                  </div>
 
+                  <div class="settings-appearance-group min-w-0">
+                    <div class="flex items-center gap-1">
+                      <Label>{{ t("settings.uiDensity") }}</Label>
+                      <HelpTooltip :label="t('settings.uiDensity')" trigger-class="[&_svg]:h-3 [&_svg]:w-3" content-class="max-w-64">
+                        <p>{{ t("settings.uiDensityDescription") }}</p>
+                      </HelpTooltip>
+                    </div>
+                    <div class="settings-appearance-button-row" role="group" :aria-label="t('settings.uiDensity')">
+                      <Button
+                        v-for="option in APP_UI_DENSITIES"
+                        :key="option.value"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="settings-choice-button h-8 px-3"
+                        :class="uiDensity === option.value ? 'dbx-choice-selected' : 'text-foreground'"
+                        :aria-pressed="uiDensity === option.value"
+                        :data-density="option.value"
+                        @click="setUiDensity(option.value)"
+                      >
+                        {{ t(option.labelKey) }}
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div class="settings-appearance-group min-w-0">
+                    <Label>{{ t("settings.cornerStyle") }}</Label>
+                    <div class="settings-appearance-button-row flex flex-wrap gap-2">
+                      <Button
+                        v-for="option in appCornerStyleOptions"
+                        :key="option.value"
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        class="settings-choice-button h-8 px-3"
+                        :class="cornerStyle === option.value ? 'dbx-choice-selected' : 'text-foreground'"
+                        :aria-pressed="cornerStyle === option.value"
+                        :style="{ borderRadius: option.previewRadius }"
+                        @click="setCornerStyle(option.value)"
+                      >
+                        {{ option.label }}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                <ThemePalettePanel :active="isSettingsPage ? settingsStore.settingsPageActive : settingsVisible" />
+              </div>
+
+              <Separator />
+              <BackgroundImagePanel v-model="editBackgroundImage" v-model:file="backgroundFile" data-settings-search-id="background-image" :class="settingsSearchTargetClass('background-image')" />
+              <Separator />
               <div class="settings-appearance-top-grid">
                 <div class="settings-appearance-field min-w-0">
                   <div class="flex h-9 items-end">
@@ -6786,42 +6758,6 @@ onUnmounted(() => {
 
                 <div class="settings-appearance-field min-w-0">
                   <div class="flex h-9 items-end">
-                    <Label class="whitespace-normal leading-tight">{{ t("settings.colorTheme") }}</Label>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <div class="min-w-0 flex-1">
-                      <Select :model-value="themePalette" @update:model-value="onThemePaletteSelect" @update:open="onThemePaletteOpenChange">
-                        <SelectTrigger class="h-8 w-full gap-1">
-                          <SelectValue :placeholder="t('settings.selectColorTheme')">
-                            <span v-if="selectedThemePaletteOption" class="flex min-w-0 items-center gap-1">
-                              <span
-                                class="h-3 w-3 shrink-0 rounded-full border border-border shadow-xs"
-                                :style="{
-                                  background: selectedThemePaletteOption.previewColor,
-                                }"
-                              />
-                              <span class="truncate">{{ selectedThemePaletteOption.label }}</span>
-                            </span>
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem v-for="option in appThemePaletteOptions" :key="option.value" :value="option.value">
-                            <div class="flex items-center gap-2">
-                              <span class="h-3 w-3 rounded-full border border-border shadow-xs" :style="{ background: option.previewColor }" />
-                              {{ option.label }}
-                            </div>
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <Button v-if="themePalette === 'custom'" type="button" variant="outline" size="sm" class="h-8 shrink-0" @click="resetCustomUiColors">
-                      {{ t("settings.customUiReset") }}
-                    </Button>
-                  </div>
-                </div>
-
-                <div class="settings-appearance-field min-w-0">
-                  <div class="flex h-9 items-end">
                     <div class="flex min-w-0 items-center gap-1">
                       <Label class="min-w-0 whitespace-normal leading-tight">{{ t("settings.uiScale") }}</Label>
                       <HelpTooltip :label="t('settings.uiScale')" trigger-class="[&_svg]:h-3 [&_svg]:w-3" content-class="max-w-64">
@@ -6838,53 +6774,24 @@ onUnmounted(() => {
                     </SelectContent>
                   </Select>
                 </div>
-
-                <template v-if="themePalette === 'custom'">
-                  <div class="settings-appearance-field min-w-0">
-                    <div class="flex h-9 items-center gap-1">
-                      <Label class="truncate text-xs text-muted-foreground">{{ isDark ? t("settings.customUiEditingDark") : t("settings.customUiEditingLight") }}</Label>
-                    </div>
-                  </div>
-                  <div v-for="def in APP_CUSTOM_UI_COLOR_DEFS" :key="def.key" class="settings-appearance-field min-w-0">
-                    <div class="flex h-9 items-center justify-between gap-2">
-                      <Label :for="`custom-ui-${def.key}`" class="truncate text-xs text-muted-foreground">{{ t(def.labelKey) }}</Label>
-                      <input :id="`custom-ui-${def.key}`" type="color" class="h-6 w-10 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" :value="activeCustomUiColors[def.key]" @input="updateCustomUiColor(def.key, ($event.target as HTMLInputElement).value)" />
-                    </div>
-                  </div>
-                </template>
               </div>
-
-              <div class="settings-appearance-theme-grid">
-                <div class="settings-appearance-group min-w-0">
-                  <Label>{{ t("settings.theme") }}</Label>
-                  <div class="settings-appearance-button-row flex gap-2">
-                    <Button v-for="option in appThemeModeOptions" :key="option.value" type="button" variant="outline" size="sm" class="settings-choice-button h-8 gap-1.5 px-3" :class="themeMode === option.value ? 'dbx-choice-selected' : 'text-foreground'" @click="setThemeMode(option.value)">
-                      <component :is="option.icon" class="h-3.5 w-3.5" />
-                      {{ option.label }}
-                    </Button>
-                  </div>
-                </div>
-
-                <div class="settings-appearance-group min-w-0">
-                  <Label>{{ t("settings.cornerStyle") }}</Label>
-                  <div class="settings-appearance-button-row flex flex-wrap gap-2">
-                    <Button
-                      v-for="option in appCornerStyleOptions"
-                      :key="option.value"
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      class="settings-choice-button h-8 px-3"
-                      :class="cornerStyle === option.value ? 'dbx-choice-selected' : 'text-foreground'"
-                      :style="{ borderRadius: option.previewRadius }"
-                      @click="setCornerStyle(option.value)"
-                    >
-                      {{ option.label }}
-                    </Button>
-                  </div>
-                </div>
+              <Separator />
+              <div data-settings-search-id="font-settings" :class="settingsSearchTargetClass('font-settings')">
+                <FontSettingsPanel
+                  :ui-font-family="editUiFontFamily"
+                  :editor-font-family="editFontFamily"
+                  :table-font-family="editTableFontFamily"
+                  :editor-font-size="editFontSize"
+                  :system-fonts="systemFonts"
+                  :loading="systemFontsLoading"
+                  @update:ui-font-family="onUiFontFamilyChange"
+                  @update:editor-font-family="onFontFamilyChange"
+                  @update:table-font-family="onTableFontFamilyChange"
+                  @update:editor-font-size="editFontSize = $event"
+                  @load-fonts="loadSystemFontOptions"
+                  @reset="resetFontSettings"
+                />
               </div>
-
               <Separator />
 
               <div data-settings-search-id="welcome-page-settings" :class="['settings-appearance-group', settingsSearchTargetClass('welcome-page-settings')]">
@@ -7033,55 +6940,6 @@ onUnmounted(() => {
                   </p>
                 </div>
                 <Switch id="quit-on-close" v-model="editQuitOnClose" />
-              </div>
-
-              <div v-if="!isWeb" class="settings-appearance-group" data-background-image-settings>
-                <Label>{{ t("settings.backgroundImage") }}</Label>
-                <p class="text-xs text-muted-foreground">{{ t("settings.backgroundImageDescription") }}</p>
-                <div class="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="outline" size="sm" class="h-8" @click="pickBackgroundImage">
-                    {{ t("settings.backgroundImageChoose") }}
-                  </Button>
-                  <Button v-if="editBackgroundImage.filePath" type="button" variant="outline" size="sm" class="h-8" @click="clearBackgroundImageDraft">
-                    {{ t("settings.backgroundImageClear") }}
-                  </Button>
-                  <span v-if="editBackgroundImage.fileName" class="min-w-0 truncate text-xs text-muted-foreground" :title="editBackgroundImage.fileName">
-                    {{ editBackgroundImage.fileName }}
-                  </span>
-                  <span v-else class="text-xs text-muted-foreground">{{ t("settings.backgroundImageNone") }}</span>
-                </div>
-                <p v-if="backgroundImageFileMissing" class="text-xs text-destructive">
-                  {{ t("settings.backgroundImageMissing") }}
-                </p>
-                <div class="space-y-1">
-                  <Label for="background-image-display-mode">{{ t("settings.backgroundImageDisplayMode") }}</Label>
-                  <Select :model-value="editBackgroundImage.displayMode" @update:model-value="updateBackgroundImageDisplayMode">
-                    <SelectTrigger id="background-image-display-mode" class="h-8 w-48">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem v-for="mode in BACKGROUND_IMAGE_DISPLAY_MODES" :key="mode" :value="mode">
-                        {{ t(`settings.backgroundImageMode${mode.charAt(0).toUpperCase()}${mode.slice(1)}`) }}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <div class="space-y-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <Label for="background-image-transparency" class="text-xs text-muted-foreground">{{ t("settings.backgroundImageTransparency") }}</Label>
-                      <span class="text-xs text-muted-foreground">{{ backgroundImageTransparencyPercent }}%</span>
-                    </div>
-                    <input id="background-image-transparency" type="range" min="0" max="95" step="1" :value="backgroundImageTransparencyPercent" class="w-full accent-primary" @input="updateBackgroundImageTransparency(Number(($event.target as HTMLInputElement).value))" />
-                  </div>
-                  <div class="space-y-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <Label for="background-image-blur" class="text-xs text-muted-foreground">{{ t("settings.backgroundImageBlur") }}</Label>
-                      <span class="text-xs text-muted-foreground">{{ editBackgroundImage.blur }}px</span>
-                    </div>
-                    <input id="background-image-blur" type="range" min="0" max="20" step="1" :value="editBackgroundImage.blur" class="w-full accent-primary" @input="updateBackgroundImageBlur(Number(($event.target as HTMLInputElement).value))" />
-                  </div>
-                </div>
               </div>
 
               <Separator />
@@ -8119,6 +7977,30 @@ onUnmounted(() => {
                     </p>
                   </div>
                   <Switch id="data-grid-crosshair-highlight" v-model="editDataGridCrosshairHighlight" />
+                </div>
+                <div class="settings-item flex items-center justify-between gap-4 rounded-md border bg-muted/20 px-3 py-2">
+                  <div class="space-y-1">
+                    <Label for="data-grid-selected-row-bg">{{ t("settings.dataGridSelectedRowBg") }}</Label>
+                    <p class="text-xs text-muted-foreground">{{ t("settings.dataGridSelectedRowBgDescription") }}</p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <label
+                      class="relative inline-flex h-7 min-w-24 cursor-pointer items-center justify-center gap-2 rounded border bg-accent px-2 text-xs text-accent-foreground focus-within:ring-2 focus-within:ring-ring"
+                      :style="editDataGridSelectedRowBg ? { backgroundColor: editDataGridSelectedRowBg, color: readableTextOn(editDataGridSelectedRowBg) } : undefined"
+                    >
+                      <span :class="{ 'font-mono': editDataGridSelectedRowBg }">{{ editDataGridSelectedRowBg.toUpperCase() || t("common.default") }}</span>
+                      <Pipette class="size-3.5" />
+                      <input
+                        id="data-grid-selected-row-bg"
+                        type="color"
+                        class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                        :aria-label="t('settings.dataGridSelectedRowBg')"
+                        :value="editDataGridSelectedRowBg || (isDark ? '#262626' : '#f5f5f5')"
+                        @input="editDataGridSelectedRowBg = ($event.target as HTMLInputElement).value"
+                      />
+                    </label>
+                    <Button type="button" variant="ghost" size="sm" class="h-7 px-1.5 text-xs" :disabled="!editDataGridSelectedRowBg" @click="editDataGridSelectedRowBg = ''">{{ t("settings.reset") }}</Button>
+                  </div>
                 </div>
                 <div class="settings-item flex items-center justify-between gap-4 rounded-md border bg-muted/20 px-3 py-2">
                   <div class="space-y-1">
@@ -10585,6 +10467,18 @@ LIMIT 100;</pre
 </template>
 
 <style>
+.settings-category-button[aria-current="page"] {
+  background-color: rgba(var(--dbx-primary-rgb), 0.09);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.settings-layout [data-slot="dialog-footer"] > button:disabled {
+  background-color: rgba(var(--dbx-foreground-rgb), 0.07);
+  color: var(--muted-foreground);
+  opacity: 0.75;
+}
+
 @media (min-width: 1024px) {
   .settings-layout {
     flex-direction: row !important;
@@ -10609,7 +10503,7 @@ LIMIT 100;</pre
 
 .settings-appearance-top-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 0.75rem;
   row-gap: 1rem;
 }
@@ -10640,8 +10534,14 @@ LIMIT 100;</pre
 
 .settings-appearance-theme-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1.15fr 1fr 1fr;
   gap: 0.75rem;
+}
+
+@container (max-width: 48rem) {
+  .settings-appearance-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @container (max-width: 34rem) {
